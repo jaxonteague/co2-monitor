@@ -1,0 +1,12 @@
+# Local PCB history repositories and editor state
+**/.history/
+**/.history_trim/
+*.kicad_prl
+*.lck
+
+# Future KiCad automatic backups
+**/*-backups/
+
+# Generated firmware builds
+firmware/build*/
+firmware/out/
