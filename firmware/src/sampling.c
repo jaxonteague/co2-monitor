@@ -19,5 +19,6 @@ int monitor_sampling_set_interval_ms(uint32_t requested_ms)
         return -EINVAL;
     }
     atomic_set(&interval_ms, (atomic_val_t)requested_ms);
+    monitor_notify_event();
     return 0;
 }

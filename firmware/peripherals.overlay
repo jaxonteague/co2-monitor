@@ -3,6 +3,9 @@
 #include <zephyr/dt-bindings/sensor/stcc4.h>
 
 / {
+    monitor_signals: zephyr,user {
+        plw-gpios = <&gpio0 31 GPIO_ACTIVE_HIGH>;
+    };
     epaper_bus: epaper-bus {
         status = "disabled";
         compatible = "zephyr,mipi-dbi-spi";
@@ -47,6 +50,7 @@
 &i2c0 {
     compatible = "nordic,nrf-twim";
     status = "okay";
+    zephyr,pm-device-runtime-auto;
     clock-frequency = <400000>;
     pinctrl-0 = <&co2_i2c_default>;
     pinctrl-1 = <&co2_i2c_sleep>;
@@ -54,6 +58,14 @@
     pmic: pmic@6b {
         compatible = "nordic,npm1300";
         reg = <0x6b>;
+        host-int-gpios = <&gpio0 30 GPIO_ACTIVE_HIGH>;
+        pmic-int-pin = <0>;
+        pmic_gpio: gpio {
+            compatible = "nordic,npm1300-gpio";
+            gpio-controller;
+            #gpio-cells = <2>;
+            ngpios = <5>;
+        };
         pmic_leds: leds {
             compatible = "nordic,npm1300-led";
             /* D6: LED0 blue, LED1 green, LED2 red. */
@@ -89,6 +101,10 @@
         reg = <0x64>;
         measurement-mode = <STCC4_DT_MODE_SINGLE_SHOT>;
     };
+};
+&gpio0 {
+    /* Use low-power PORT/SENSE events for the PMIC signals. */
+    sense-edge-mask = <0xc0000000>;
 };
 &spi2 {
     compatible = "nordic,nrf-spim";

@@ -1,0 +1,9 @@
+mainmenu "CO2 monitor"
+
+# This SDK symbol is hidden, so override its default in application Kconfig
+# rather than assigning it in prj.conf. Full hardware width avoids the
+# nRF52832 default's one-second custom RTC wrap and frequent idle interrupts.
+config NRF_RTC_COUNTER_BIT_WIDTH
+    default 24 if SOC_NRF52832
+
+source "Kconfig.zephyr"

@@ -5,6 +5,98 @@
 #include <zephyr/drivers/led.h>
 #include <zephyr/drivers/sensor.h>
 #include <zephyr/drivers/sensor/npm13xx_charger.h>
+#include <zephyr/drivers/mfd/npm13xx.h>
+#include <zephyr/dt-bindings/gpio/nordic-npm13xx-gpio.h>
+#include <zephyr/sys/atomic.h>
+
+static atomic_t power_events;
+#if defined(CONFIG_MFD_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(pmic), okay)
+static const struct device *const pmic = DEVICE_DT_GET(DT_NODELABEL(pmic));
+static const struct device *const pmic_gpio = DEVICE_DT_GET(DT_NODELABEL(pmic_gpio));
+static const struct gpio_dt_spec warning_pin = GPIO_DT_SPEC_GET(DT_NODELABEL(monitor_signals), plw_gpios);
+static struct gpio_callback pmic_callback;
+static struct gpio_callback warning_callback;
+static bool warning_ready;
+
+static void on_pmic_event(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
+{
+    ARG_UNUSED(dev);
+    ARG_UNUSED(cb);
+    uint32_t events = 0;
+    if (pins & (BIT(NPM13XX_EVENT_VBUS_DETECTED) | BIT(NPM13XX_EVENT_VBUS_REMOVED))) {
+        events |= MONITOR_POWER_EVENT_USB;
+    }
+    if (pins & (BIT(NPM13XX_EVENT_CHG_COMPLETED) | BIT(NPM13XX_EVENT_CHG_ERROR))) {
+        events |= MONITOR_POWER_EVENT_CHARGER;
+    }
+    atomic_or(&power_events, events);
+    monitor_notify_event();
+}
+
+static void on_warning(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
+{
+    ARG_UNUSED(dev);
+    ARG_UNUSED(cb);
+    ARG_UNUSED(pins);
+    /* No I2C or UART transactions in this imminent-power-loss ISR. */
+    atomic_or(&power_events, MONITOR_POWER_EVENT_WARNING);
+    monitor_notify_event();
+}
+
+static int setup_power_warning(void)
+{
+    if (!device_is_ready(pmic_gpio) || !gpio_is_ready_dt(&warning_pin)) { return -ENODEV; }
+    int ret = gpio_pin_configure_dt(&warning_pin, GPIO_INPUT);
+    if (ret != 0) { return ret; }
+    gpio_init_callback(&warning_callback, on_warning, BIT(warning_pin.pin));
+    ret = gpio_add_callback(warning_pin.port, &warning_callback);
+    if (ret != 0) { return ret; }
+    ret = gpio_pin_interrupt_configure_dt(&warning_pin, GPIO_INT_EDGE_BOTH);
+    if (ret != 0) { return ret; }
+    ret = gpio_pin_configure(pmic_gpio, 1, NPM13XX_GPIO_PWRLOSSWARN_ON);
+    if (ret != 0) { return ret; }
+    /* POFCONFIG: enable active-high warning; preserve the existing VSYS
+     * threshold (reset default 2.8V). Raising it could reset the PMIC. */
+    ret = mfd_npm13xx_reg_update(pmic, 0x09, 0x00, BIT(0) | BIT(1), BIT(0) | BIT(1));
+    warning_ready = ret == 0;
+    return ret;
+}
+#endif
+
+int monitor_power_interrupts_init(int *warning_error)
+{
+    if (warning_error == NULL) { return -EINVAL; }
+    *warning_error = -ENOTSUP;
+#if defined(CONFIG_MFD_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(pmic), okay)
+    if (!device_is_ready(pmic)) { return -ENODEV; }
+    *warning_error = setup_power_warning();
+    /* MFD init sets GPIO0 mode to IRQ; clear its default weak pulls. */
+    int ret = mfd_npm13xx_reg_write(pmic, 0x06, 0x0a, 0);
+    if (ret != 0) { return ret; }
+    ret = mfd_npm13xx_reg_write(pmic, 0x06, 0x0f, 0);
+    if (ret != 0) { return ret; }
+    gpio_init_callback(&pmic_callback, on_pmic_event,
+        BIT(NPM13XX_EVENT_VBUS_DETECTED) | BIT(NPM13XX_EVENT_VBUS_REMOVED) |
+        BIT(NPM13XX_EVENT_CHG_COMPLETED) | BIT(NPM13XX_EVENT_CHG_ERROR));
+    return mfd_npm13xx_add_callback(pmic, &pmic_callback);
+#else
+    return -ENOTSUP;
+#endif
+}
+
+uint32_t monitor_power_take_events(void)
+{
+    return (uint32_t)atomic_set(&power_events, 0);
+}
+
+bool monitor_power_warning_active(void)
+{
+#if defined(CONFIG_MFD_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(pmic), okay)
+    return warning_ready && gpio_pin_get_dt(&warning_pin) > 0;
+#else
+    return false;
+#endif
+}
 
 #if defined(CONFIG_NPM13XX_CHARGER) && DT_NODE_HAS_STATUS(DT_NODELABEL(charger), okay)
 static const struct device *const charger = DEVICE_DT_GET(DT_NODELABEL(charger));

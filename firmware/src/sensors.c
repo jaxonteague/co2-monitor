@@ -5,6 +5,7 @@
 #include <zephyr/drivers/sensor.h>
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/kernel.h>
+#include <zephyr/pm/device_runtime.h>
 
 #if defined(CONFIG_STCC4) && DT_NODE_HAS_STATUS(DT_NODELABEL(co2_sensor), okay)
 static const struct device *const sensor = DEVICE_DT_GET(DT_NODELABEL(co2_sensor));
@@ -109,6 +110,35 @@ sleep:
             ret = sleep_ret;
         }
     }
+    k_mutex_unlock(&sensor_lock);
+    return ret;
+#else
+    return -ENOTSUP;
+#endif
+}
+
+int monitor_sensor_recover(int *bus_error)
+{
+    if (bus_error == NULL) { return -EINVAL; }
+    *bus_error = -ENOTSUP;
+#if defined(CONFIG_STCC4) && DT_NODE_HAS_STATUS(DT_NODELABEL(co2_sensor), okay)
+    if (!device_is_ready(sensor) || !i2c_is_ready_dt(&sensor_bus)) {
+        return -ENODEV;
+    }
+    k_mutex_lock(&sensor_lock, K_FOREVER);
+    int pm_ret = pm_device_runtime_get(sensor_bus.bus);
+    if (pm_ret != 0) {
+        *bus_error = pm_ret;
+        k_mutex_unlock(&sensor_lock);
+        return pm_ret;
+    }
+    *bus_error = i2c_recover_bus(sensor_bus.bus);
+    /* Do not send a general-call reset on the shared PMIC/EEPROM bus.
+     * Re-synchronize wake/sleep without discarding STCC4 calibration state.
+     * A driver without bus recovery can still attempt this sequence. */
+    wake_sensor();
+    int ret = enter_sleep();
+    (void)pm_device_runtime_put(sensor_bus.bus);
     k_mutex_unlock(&sensor_lock);
     return ret;
 #else

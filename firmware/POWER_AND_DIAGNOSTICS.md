@@ -4,7 +4,8 @@ Use `build-peripherals` for battery/USB measurements. The basic build has no
 PMIC driver, so it deliberately stays silent rather than assuming USB is present.
 UART uses P0.06 TX / P0.07 RX at 115200 baud, 8N1, without flow control.
 
-The application polls nPM1300 VBUS presence about once per second. It prints
+The application reads USB status at startup and when nPM1300 interrupts signal
+VBUS insertion/removal or charger events. It prints
 diagnostics on USB insertion and about every five seconds while USB power
 remains present. Every output line rechecks VBUS; a failed I2C query suppresses
 output. USB power presence does not prove a computer or serial terminal is
@@ -15,8 +16,10 @@ temperature, humidity, reading age/staleness, sample count/countdown, measuremen
 duration, consecutive/total measurement failures, sleep failures, power-read
 failures, battery millivolts, approximate percentage, and decoded charger state
 and fault bits alongside raw registers. Boot banners, UART console and SDK logging are
-disabled, so they cannot bypass the USB gate. The UART peripheral remains
-configured; this is output gating, not full low-power UART suspension.
+disabled, so they cannot bypass the USB gate. UART RX and the peripheral are
+suspended while USB is absent or its status is unknown, then resumed when USB
+is detected. An event wakes the main loop to resume UART; a command sent before
+resume may be lost, so wait for the startup summary before sending commands.
 
 On USB insertion, a startup summary reports firmware version, saved reset flags,
 initialization errors, and configuration. Reset flags are captured once at boot
@@ -51,8 +54,8 @@ the command transaction, not a measured sleep current. Measurement duration
 includes waking and fetching channels but excludes the sleep command.
 Power-read failure totals count refresh attempts, not unique faults; a sample
 and a diagnostic report can both refresh power in the same loop.
-The sensor schedule is checked about every 20 ms on USB and every second on
-battery, plus blocking conversion time. E-paper drivers and SPI are disabled
+The sensor schedule uses RTC deadlines and semaphore wake-ups from UART/PMIC
+events, plus blocking conversion time. E-paper drivers and SPI are disabled
 for sensor/UART bring-up; the saved overlay is retained for later use.
 
 Illustrative output (values are examples, not hardware measurements):
@@ -116,17 +119,117 @@ UART explicitly labels it uncalibrated. Never use it to choose charge voltage,
 set charge current, or replace hardware battery protection. Display code can
 consume voltage/percentage validity flags when its layout is implemented.
 
+## Recovery, low battery and watchdog
+
+Recoverable measurement or sleep failures schedule up to two retries, at least
+five seconds apart. Each retry attempts I2C bus recovery and wake/sleep
+re-synchronization, then takes another single-shot measurement. A successful
+measurement plus sleep ends recovery; after exhaustion the next normal sampling
+interval starts a new cycle. Unavailable/unconfigured devices (`-ENODEV` or
+`-ENOTSUP`) are not repeatedly retried. No general-call reset or sensor power
+cycling is used, preserving STCC4 calibration state and avoiding resets of other
+devices on the shared bus. This cannot recover a physically disconnected sensor
+or a driver that failed device initialization at boot. Recovery return codes and
+attempt/success/exhaustion totals are reported over UART. A zero bus recovery
+return does not itself prove the sensor has recovered; the measurement does.
+
+Battery policy checks fresh voltage at the configured sampling interval while
+healthy and on battery (five minutes by default), and every 30 seconds while
+low/critical or on USB:
+
+| Condition, without USB | Action |
+|---|---|
+| At or below 3400 mV | Latch a low-battery warning; sampling interval stays unchanged |
+| At or below 3200 mV on two consecutive valid checks | Pause sensor sampling and recovery; attempt sensor sleep |
+| At or above 3500 mV | Clear low/critical state and resume sampling |
+| USB detected | Resume sampling using USB power regardless of battery voltage |
+| Invalid/failed voltage read | Clear pending confirmation count; retain any existing warning/critical state |
+
+Thresholds are adjustable constants in `src/monitor.h`, chosen as initial
+development values, not calibrated cell limits. No percentage or fuel-gauge
+model controls this policy. Critical state is a reduced-activity mode, not a
+hardware battery cutoff: MCU, PMIC and sensor supplies remain on, with USB interrupts
+and battery checks continuing. Battery protection must still be provided by the
+hardware/cell. D6 keeps built-in charger/error behaviour; D7 stays off.
+On USB insertion critical state is cleared before the UART report, so the current
+policy report can be normal even if sampling had paused while on battery.
+
+The nRF52832 hardware watchdog times out after 630 seconds (10.5 minutes) without a feed and
+resets the MCU. Only the completed main-loop iteration feeds it; an ISR/background
+thread cannot hide a main-loop hang. It continues running in CPU idle sleep and
+pauses while a debugger halts the CPU. Reset reporting already decodes watchdog
+resets. Setup/feed errors are exposed in UART diagnostics. On nRF52832 the running
+watchdog cannot be stopped without a reset. This timeout covers the maximum
+ten-minute sampling interval plus 30 seconds of processing margin, avoiding a
+periodic wake solely to feed the watchdog. It replaces the earlier 30-second
+timeout; a stalled main loop can now take up to 10.5 minutes to reset.
+
+Zephyr's tickless idle lets the CPU enter System ON idle sleep while the main
+thread waits, including during parts of measurement/UART operation. The main
+loop waits for its next sample, recovery, battery or USB report deadline, and
+wakes early for PMIC/UART events. UART is suspended without USB and the I2C controller
+uses runtime PM to suspend between transactions. No System OFF/deep shutdown is
+used. Actual whole-board current still needs measurement.
+
+## PMIC wake signals and external crystal
+
+The schematic connects nPM1300 GPIO0 (`GPO_IRQ`) to MCU P0.30, and GPIO1
+(`GPO_PLW`) to P0.31. The native MFD driver configures GPIO0 as an active-high
+interrupt output and handles/clears VBUS detected/removed and charger
+complete/error events in deferred work. Callbacks wake the main thread through
+a semaphore; normal operation has no one-second USB polling timer. If IRQ setup
+or USB status access fails, a one-second degraded polling fallback remains, with
+setup errors reported over UART. Registered callbacks come before the initial
+USB status read, so a cable already present at boot is handled too.
+
+GPIO1 is configured as the PMIC power-loss-warning output. `POFCONFIG` enables
+active-high warning while preserving its voltage threshold (reset default
+2.8 V VSYS). GPIO interrupts for both host pins use PORT/SENSE rather than
+dedicated GPIOTE input channels. A live warning suppresses new measurements,
+I2C and UART activity while waiting for power to recover/reset. It is an imminent
+VSYS failure signal, distinct from the earlier battery-voltage warning; the PMIC
+may disconnect VSYS about 30 ms after detection. The GPIO ISR only signals an
+event: it cannot guarantee the main thread reacts before power disappears,
+especially during a blocking measurement. No emergency EEPROM writes are made.
+
+The external 32.768 kHz crystal is selected explicitly as the LFCLK source.
+The tickless kernel uses RTC1. Application `Kconfig` selects the full 24-bit RTC
+counter; the SDK's nRF52832 default uses a short 15-bit span. This removes its
+one-second custom wrap, though the timer driver still needs occasional clock
+maintenance interrupts (its half-span scheduling limit is about 256 seconds,
+and full counter wrap about 512 seconds). Consequently, five-minute sampling
+does not promise zero CPU wakes for the entire five minutes.
+
+System ON low-power sleep retains RAM and allows RTC and GPIO wake-up. System
+OFF stops LFCLK/RTC, so the MCU cannot time its own next sample in that mode.
+Using PMIC hibernate would power-cycle rails and sensor state, a different
+architecture. Reference: [nRF52832 clock control](https://docs.nordicsemi.com/r/bundle/ps_nrf52832/page/clock.html),
+[RTC](https://docs.nordicsemi.com/r/bundle/ps_nrf52832/page/rtc.html), and
+[nPM1300 power-fail warning](https://docs.nordicsemi.com/r/bundle/ps_npm1300/page/chapters/core_components/plw/doc/frontpage.html).
+
 ## Hardware acceptance checks
 
 Once the board arrives, confirm USB insertion/removal gates UART output, compare
 battery voltage against a multimeter, verify BUCK2 at 3.0 V, and check error
 reporting with devices disconnected. Test the actual CH340 serial connection.
 Verify charging current, termination and thermal behaviour with the actual cell.
+Verify P0.30 wakes the MCU on USB insertion/removal while UART is suspended,
+charger events are cleared without an IRQ storm, and both pins have correct
+voltage/polarity. Verify P0.31 under controlled supply droop and confirm normal
+operation after recovery. Compare five-minute timing against an external clock
+and measure sleeping MCU/board current with SWD/debugger disconnected.
 Check commands with CR/LF/CRLF, invalid intervals (`4`, `601`, negative, or
 non-numeric), oversized lines, and input sent during conversion. Confirm failed
 measurements retain a stale last-good reading and that sleep errors are separate.
 Verify manual sampling resets the countdown and refuses intervals below 5 seconds.
 Verify reset reporting after an external reset and an MCU software reset.
+Inject transient sensor faults and confirm no more than two five-second retries,
+successful recovery ends retries, and exhaustion returns to the normal cadence.
+Check warning/hysteresis and two-check critical confirmation using a controlled
+battery-voltage source; confirm USB insertion resumes sampling. Measure current
+with USB removed, then verify I2C and UART function after repeated suspend/resume.
+To validate watchdog resets, use a test firmware that intentionally stops feeding
+without halting through a debugger (the debugger halt intentionally pauses it).
 
 Both configurations compile with SDK v3.4.1. UART/USB gating, PMIC settings,
 and voltage accuracy have not been tested on the actual board yet.

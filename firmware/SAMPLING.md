@@ -33,8 +33,8 @@ Rejected values leave the previous interval intact. This follows Sensirion's
 recommended 5..600 s single-shot interval for ASC. Longer idle periods need
 a deliberate calibration/conditioning policy before widening the range.
 
-Changes are evaluated on the next application loop (about 20 ms on USB or one
-second on battery, plus blocking work), relative
+Changes notify the sleeping main loop and are evaluated when it next runs,
+after any blocking work, relative
 to the last sample's start. Shortening an interval already exceeded triggers
 the next sample promptly; extending it delays the next sample. A change does
 not interrupt a measurement already in progress. The value resets to five
@@ -44,8 +44,16 @@ UART diagnostics remain every five seconds on USB, reusing the latest reading
 and displaying `interval_ms`, `next_ms`, and `age_ms`. Automatic diagnostics never
 trigger extra STCC4 samples; the `sample` UART command explicitly requests one
 and starts a new interval, with a five-second minimum. Failed reads retain the
-last good reading, flagged stale. USB polling runs about once per second;
-full board power optimization is separate work.
+last good reading, flagged stale. USB insertion/removal wakes the MCU via the
+nPM1300 interrupt. The MCU uses System ON low-power sleep and the external
+32.768 kHz crystal for RTC deadlines, with occasional kernel timer maintenance
+interrupts. Full board current still needs hardware measurement.
+
+Recoverable measurement/sleep errors permit two recovery retries at least five
+seconds apart, with I2C recovery and wake/sleep re-synchronization. No reset clears
+sensor calibration state. Critical battery voltage pauses sampling and recovery
+until USB is inserted or voltage recovers. See `POWER_AND_DIAGNOSTICS.md` for the
+thresholds, watchdog behaviour and MCU idle sleep details.
 
 ## Calibration and hardware validation
 

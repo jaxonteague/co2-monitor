@@ -8,6 +8,9 @@
 - `diagnostics.c`: USB-gated UART reports, reset/configuration summary, decoded
   charger status/faults and interrupt-buffered commands.
 - `sampling.c`: runtime-adjustable five-minute sensor sampling interval.
+- `battery_policy.c`: voltage warning, confirmed critical pause and recovery hysteresis.
+- `watchdog.c`: 10.5-minute hardware watchdog, fed only from the main loop.
+- `events.c`: semaphore wake-up for PMIC and UART events or RTC deadlines.
 - `rgb.c`: unused D7 RGB control template. Startup sets red P0.05, green P0.04,
   and blue P0.03 inactive. Q4/Q3/Q2 make these active-high signals despite the
   LED's common anode. Future code can call `monitor_rgb_set(red, green, blue)`
@@ -23,8 +26,12 @@ their driver error. A candidate reading is cleared before each fetch and marked
 valid after all channels succeed. The main loop retains the previous good reading
 if a fetch fails and diagnostics mark it stale; sleep failures are tracked separately.
 
-The loop uses five-minute measurement and five-second diagnostic deadlines and polls USB about
-once per second. Blocking STCC4 conversions and I2C/UART transfers can add timing
-jitter. UART RX interrupts buffer input during conversions. Display calls are
+The loop uses five-minute measurement and five-second diagnostic deadlines,
+with PMIC interrupt-based USB detection. Blocking STCC4 conversions and I2C/UART transfers can add timing
+jitter. UART RX interrupts buffer input during conversions while USB is connected;
+UART is suspended without USB and I2C uses runtime power management.
+Bounded sensor retries run at five-second spacing after recoverable errors.
+Healthy battery policy checks follow the sampling interval; low/critical/USB
+checks run every 30 seconds. Display calls are
 deferred. Later work can move these tasks onto separate work queues if necessary.
 See `../SAMPLING.md` for sleep sequencing and the adaptive sampling API.

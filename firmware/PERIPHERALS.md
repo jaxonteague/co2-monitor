@@ -39,7 +39,9 @@ and appearance must be checked on hardware. Partial refresh is not enabled.
 The charger is enabled at 4.2V with a user-selected 500mA limit (about 0.42C of 1200mAh),
 with USB input limits adapted to source capability. BUCK2 supplies 3.0V. No NTC is fitted.
 No model-based fuel gauging is used; only an uncalibrated voltage estimate.
-PMIC GPIO interrupt configuration remains future work.
+PMIC GPIO0 drives the IRQ connection to P0.30 for VBUS and charger events.
+GPIO1 drives the power-loss warning on P0.31. See `POWER_AND_DIAGNOSTICS.md`
+for wake-up handling and power-loss limitations.
 
 The STCC4 sensor driver is sufficient for ordinary CO2/temperature/humidity
 readout. Sensirion's C library remains an option if calibration or advanced
