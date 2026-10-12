@@ -54,18 +54,22 @@ int monitor_sensor_init(void)
 #endif
 }
 
-int monitor_sensor_read(struct monitor_reading *reading)
+int monitor_sensor_read(struct monitor_reading *reading,
+                        struct monitor_sensor_result *result)
 {
-    if (reading == NULL) {
+    if (reading == NULL || result == NULL) {
         return -EINVAL;
     }
     *reading = (struct monitor_reading){0};
+    *result = (struct monitor_sensor_result){.measurement_error = -ENOTSUP};
 #if defined(CONFIG_STCC4) && DT_NODE_HAS_STATUS(DT_NODELABEL(co2_sensor), okay)
     struct sensor_value co2, temperature, humidity;
     if (!device_is_ready(sensor) || !i2c_is_ready_dt(&sensor_bus)) {
+        result->measurement_error = -ENODEV;
         return -ENODEV;
     }
     k_mutex_lock(&sensor_lock, K_FOREVER);
+    int64_t started = k_uptime_get();
     wake_sensor();
     /* Single-shot conversion blocks this application thread for about 500 ms.
      * STCC4 obtains temperature/humidity from its attached SHT41.
@@ -96,7 +100,11 @@ sleep:
      * but report sleep failure if the measurement itself succeeded.
      */
     {
+        result->measurement_error = ret;
+        result->duration_ms = (uint32_t)(k_uptime_get() - started);
+        result->sleep_attempted = true;
         int sleep_ret = enter_sleep();
+        result->sleep_error = sleep_ret;
         if (ret == 0) {
             ret = sleep_ret;
         }

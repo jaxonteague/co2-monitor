@@ -39,7 +39,29 @@ int monitor_sensor_init(void);
 /* D7 on/off channels; no PWM, blinking policy or BLE dependencies yet. */
 int monitor_rgb_init(void);
 int monitor_rgb_set(bool red, bool green, bool blue);
-int monitor_sensor_read(struct monitor_reading *reading);
+struct monitor_sensor_result {
+    int measurement_error;
+    int sleep_error;
+    bool sleep_attempted;
+    uint32_t duration_ms;
+};
+
+struct monitor_diagnostic_status {
+    int64_t last_sample_start;
+    uint32_t attempts;
+    uint32_t samples_ok;
+    uint32_t samples_failed;
+    uint32_t consecutive_failures;
+    uint32_t sleep_failures;
+    uint32_t power_failures;
+    int sensor_init_error;
+    int rgb_init_error;
+    int power_error;
+    struct monitor_sensor_result sensor;
+};
+
+int monitor_sensor_read(struct monitor_reading *reading,
+                        struct monitor_sensor_result *result);
 int monitor_display_init(void);
 int monitor_display_update(const struct monitor_reading *reading,
                            const struct battery_status *battery);
@@ -48,7 +70,11 @@ int monitor_power_read(struct battery_status *battery);
 int monitor_power_usb_present(bool *present);
 uint8_t monitor_battery_rough_percent(int32_t voltage_mv);
 void monitor_diagnostics_report(const struct monitor_reading *reading,
-    const struct battery_status *battery, int sensor_error, int power_error,
-    int display_error);
+    const struct battery_status *battery, const struct monitor_diagnostic_status *status);
+#define MONITOR_COMMAND_STATUS 1U
+#define MONITOR_COMMAND_SAMPLE 2U
+void monitor_diagnostics_init(void);
+void monitor_diagnostics_startup(const struct monitor_diagnostic_status *status);
+uint32_t monitor_diagnostics_commands(bool usb_connected, int64_t last_sample_start);
 
 #endif

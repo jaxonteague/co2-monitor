@@ -78,7 +78,8 @@ See `POWER_AND_DIAGNOSTICS.md` for battery settings and report format.
 ## Next firmware stages
 
 See `PERIPHERALS.md` for the optional native-driver configuration already added
-for STCC4, nPM1300, and the 200 x 200 SSD1681 display.
+for STCC4 and nPM1300. The saved 200 x 200 SSD1681 display configuration is
+disabled until sensor and UART bring-up are complete.
 
 - Create a dedicated custom board definition after confirming the SDK version.
 - Add the M24512 EEPROM driver to the existing shared I2C bus.

@@ -7,7 +7,7 @@ in single-shot mode but left the device idle between samples.
 The application now wakes STCC4 using byte 0x00, waits 5 ms, uses the native
 Zephyr driver for its ~500 ms single-shot measurement and readout, then sends
 sleep command 0x3650 and waits 1 ms. Sleep is attempted after failed reads too;
-sleep errors are reported through sensor_rc. Valid acquired data is retained
+measurement and sleep errors are reported separately. Valid acquired data is retained
 even if its subsequent sleep command fails. A mutex serializes these operations.
 Only this module should access the STCC4 device, since the SDK driver does not
 know about the application's sleep sequencing.
@@ -33,15 +33,18 @@ Rejected values leave the previous interval intact. This follows Sensirion's
 recommended 5..600 s single-shot interval for ASC. Longer idle periods need
 a deliberate calibration/conditioning policy before widening the range.
 
-Changes are evaluated on the next application loop (about one second), relative
+Changes are evaluated on the next application loop (about 20 ms on USB or one
+second on battery, plus blocking work), relative
 to the last sample's start. Shortening an interval already exceeded triggers
 the next sample promptly; extending it delays the next sample. A change does
 not interrupt a measurement already in progress. The value resets to five
 minutes after reboot; no idle-detection policy or persistence is implemented.
 
 UART diagnostics remain every five seconds on USB, reusing the latest reading
-and displaying `interval_ms` and `reading_age_ms`. Diagnostics never trigger
-extra STCC4 samples. USB polling still wakes the MCU about once per second;
+and displaying `interval_ms`, `next_ms`, and `age_ms`. Automatic diagnostics never
+trigger extra STCC4 samples; the `sample` UART command explicitly requests one
+and starts a new interval, with a five-second minimum. Failed reads retain the
+last good reading, flagged stale. USB polling runs about once per second;
 full board power optimization is separate work.
 
 ## Calibration and hardware validation

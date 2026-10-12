@@ -2,17 +2,32 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/uart.h>
+#include <zephyr/drivers/hwinfo.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/ring_buffer.h>
+#include <zephyr/sys/atomic.h>
 
+#define FIRMWARE_VERSION "0.3.0"
 static const struct device *const serial = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
+RING_BUF_DECLARE(rx_buffer, 128);
+static atomic_t rx_overflow;
+static char command_line[48];
+static size_t command_length;
+static bool discard_line;
+static uint32_t reset_cause;
+static int reset_error;
+static int uart_error;
 
 static void usb_print(const char *format, ...)
 {
     char line[192];
     bool connected;
-    /* Fail closed: a failed USB-status read never enables UART output. */
+    /* Failed PMIC reads suppress output; USB power need not be a computer. */
     if (!device_is_ready(serial) ||
         monitor_power_usb_present(&connected) != 0 || !connected) {
         return;
@@ -30,21 +45,94 @@ static void usb_print(const char *format, ...)
     }
 }
 
-void monitor_diagnostics_report(const struct monitor_reading *reading,
-    const struct battery_status *battery, int sensor_error, int power_error,
-    int display_error)
+static void uart_rx(const struct device *dev, void *unused)
 {
-    usb_print("\r\n[diag] uptime_ms=%lld usb=present sensor_rc=%d power_rc=%d display_rc=%d\r\n",
-              (long long)k_uptime_get(), sensor_error, power_error, display_error);
+    ARG_UNUSED(unused);
+    uint8_t bytes[16];
+    while (uart_irq_update(dev) && uart_irq_rx_ready(dev)) {
+        int count = uart_fifo_read(dev, bytes, sizeof(bytes));
+        if (count <= 0) {
+            break;
+        }
+        if (ring_buf_put(&rx_buffer, bytes, count) != (uint32_t)count) {
+            atomic_set(&rx_overflow, 1);
+        }
+    }
+}
+
+void monitor_diagnostics_init(void)
+{
+    reset_error = hwinfo_get_reset_cause(&reset_cause);
+    if (reset_error == 0) {
+        (void)hwinfo_clear_reset_cause();
+    }
+    uart_error = -ENODEV;
+    if (device_is_ready(serial)) {
+        uart_error = uart_irq_callback_user_data_set(serial, uart_rx, NULL);
+        if (uart_error == 0) {
+            uart_irq_rx_enable(serial);
+        }
+    }
+}
+
+void monitor_diagnostics_startup(const struct monitor_diagnostic_status *status)
+{
+    usb_print("\r\n[system] firmware=%s reset_flags=0x%08x reset_rc=%d uart_rc=%d\r\n",
+              FIRMWARE_VERSION, reset_cause, reset_error, uart_error);
+    if (reset_error == 0) {
+        /* A zero flag is left unknown: nRF52832 does not identify POR reliably. */
+        usb_print("[reset] pin=%d software=%d watchdog=%d lockup=%d wake=%d por=%d brownout=%d\r\n",
+                  !!(reset_cause & RESET_PIN), !!(reset_cause & RESET_SOFTWARE),
+                  !!(reset_cause & RESET_WATCHDOG), !!(reset_cause & RESET_CPU_LOCKUP),
+                  !!(reset_cause & RESET_LOW_POWER_WAKE), !!(reset_cause & RESET_POR),
+                  !!(reset_cause & RESET_BROWNOUT));
+    }
+    usb_print("[config] sample_interval_ms=%u report_interval_ms=5000 uart=115200_8N1 sensor_init_rc=%d rgb_init_rc=%d\r\n",
+              monitor_sampling_interval_ms(), status->sensor_init_error, status->rgb_init_error);
+    usb_print("[config] charger=4200mV_500mA ntc=none fuel_gauge=disabled display=deferred ble=deferred\r\n");
+    usb_print("[help] commands: status | sample | interval <5..600 seconds> | help\r\n");
+}
+
+static const char *charger_state(const struct battery_status *battery)
+{
+    /* BCHGCHARGESTATUS bits, Nordic nPM1300 specification. */
+    if (battery->charger_error != 0) { return "error"; }
+    if (!battery->usb_present) { return "usb_absent"; }
+    if (battery->charger_status & BIT(6)) { return "paused_die_temperature"; }
+    if (battery->charger_status & BIT(2)) { return "trickle"; }
+    if (battery->charger_status & BIT(3)) { return "constant_current"; }
+    if (battery->charger_status & BIT(4)) { return "constant_voltage"; }
+    if (battery->charger_status & BIT(1)) { return "complete"; }
+    if (battery->charger_status & BIT(5)) { return "recharge_needed"; }
+    return "idle";
+}
+
+void monitor_diagnostics_report(const struct monitor_reading *reading,
+    const struct battery_status *battery, const struct monitor_diagnostic_status *status)
+{
+    int64_t now = k_uptime_get();
+    int64_t next = status->last_sample_start < 0 ? 0 :
+        MAX(0LL, (int64_t)monitor_sampling_interval_ms() - (now - status->last_sample_start));
+    usb_print("\r\n[diag] uptime_ms=%lld measurement_rc=%d sleep_rc=%d power_rc=%d\r\n",
+              (long long)now, status->sensor.measurement_error,
+              status->sensor.sleep_error, status->power_error);
+    usb_print("[sampling] interval_ms=%u next_ms=%lld attempts=%u samples_ok=%u samples_failed=%u\r\n",
+              monitor_sampling_interval_ms(), (long long)next, status->attempts,
+              status->samples_ok, status->samples_failed);
+    usb_print("[health] consecutive_measurement_failures=%u sleep_failures=%u power_read_failures=%u\r\n",
+              status->consecutive_failures, status->sleep_failures, status->power_failures);
+    usb_print("[sensor] measurement_ms=%u sleep_attempted=%d sleep_command=%s\r\n",
+              status->sensor.duration_ms, status->sensor.sleep_attempted,
+              !status->sensor.sleep_attempted ? "not_attempted" :
+              status->sensor.sleep_error == 0 ? "ok" : "failed");
     if (reading->valid) {
-        usb_print("[sampling] interval_ms=%u reading_age_ms=%lld\r\n",
-                  (unsigned int)monitor_sampling_interval_ms(),
-                  (long long)(k_uptime_get() - reading->timestamp_ms));
-        usb_print("[sensor] co2_ppm=%d temperature_mC=%d humidity_milli_pct=%d\r\n",
+        int64_t age = now - reading->timestamp_ms;
+        usb_print("[sensor] co2_ppm=%d temperature_mC=%d humidity_milli_pct=%d age_ms=%lld stale=%d\r\n",
                   reading->co2_ppm, reading->temperature_millic,
-                  reading->humidity_millipercent);
+                  reading->humidity_millipercent, (long long)age,
+                  status->sensor.measurement_error != 0 || age >= monitor_sampling_interval_ms());
     } else {
-        usb_print("[sensor] unavailable\r\n");
+        usb_print("[sensor] no_valid_reading\r\n");
     }
     if (battery->voltage_valid) {
         usb_print("[battery] voltage_mV=%d rough_pct=%d estimate_valid=%d uncalibrated=1 usb_bias_possible=1\r\n",
@@ -53,7 +141,109 @@ void monitor_diagnostics_report(const struct monitor_reading *reading,
         usb_print("[battery] voltage unavailable\r\n");
     }
     if (battery->charger_status_valid) {
-        usb_print("[pmic] charger_status=0x%02x charger_error=0x%02x charging_config=enabled charge_target_mA=500 ntc=none\r\n",
-                  battery->charger_status, battery->charger_error);
+        usb_print("[pmic] state=%s status=0x%02x error=0x%02x supplement=%d charge_target_mA=500\r\n",
+                  charger_state(battery), battery->charger_status, battery->charger_error,
+                  !!(battery->charger_status & BIT(7)));
+        if (battery->charger_error != 0) {
+            usb_print("[fault] ntc_sensor=%d voltage_sensor=%d vbat_low=%d trickle_voltage=%d\r\n",
+                      !!(battery->charger_error & BIT(0)), !!(battery->charger_error & BIT(1)),
+                      !!(battery->charger_error & BIT(2)), !!(battery->charger_error & BIT(3)));
+            usb_print("[fault] measurement_timeout=%d charge_timeout=%d trickle_timeout=%d unknown=0x%02x\r\n",
+                      !!(battery->charger_error & BIT(4)), !!(battery->charger_error & BIT(5)),
+                      !!(battery->charger_error & BIT(6)), battery->charger_error & BIT(7));
+        }
+    } else {
+        usb_print("[pmic] status unavailable\r\n");
     }
+}
+
+static uint32_t execute_command(int64_t last_sample_start)
+{
+    bool present = false;
+    if (monitor_power_usb_present(&present) != 0 || !present) {
+        return 0;
+    }
+    char *command = command_line;
+    while (isspace((unsigned char)*command)) { command++; }
+    size_t length = strlen(command);
+    while (length && isspace((unsigned char)command[length - 1])) { command[--length] = '\0'; }
+    if (!length) { return 0; }
+    if (strcmp(command, "status") == 0) {
+        return MONITOR_COMMAND_STATUS;
+    }
+    if (strcmp(command, "sample") == 0) {
+        if (last_sample_start >= 0 && k_uptime_get() - last_sample_start < MONITOR_SAMPLE_MIN_MS) {
+            usb_print("[command] sample rejected; allow at least 5 seconds between samples\r\n");
+            return 0;
+        }
+        usb_print("[command] sample requested\r\n");
+        return MONITOR_COMMAND_SAMPLE;
+    }
+    if (strcmp(command, "help") == 0) {
+        usb_print("[help] status | sample | interval <5..600 seconds> | help; interval is not saved across reset\r\n");
+        return 0;
+    }
+    if (strncmp(command, "interval ", 9) == 0) {
+        char *argument = command + 9;
+        while (*argument == ' ') { argument++; }
+        char *end;
+        unsigned long seconds = strtoul(argument, &end, 10);
+        if (!isdigit((unsigned char)*argument) || *end != '\0' || seconds < 5 || seconds > 600) {
+            usb_print("[command] invalid interval; use integer seconds 5..600\r\n");
+            return 0;
+        }
+        int ret = monitor_sampling_set_interval_ms((uint32_t)seconds * 1000U);
+        usb_print("[command] interval_ms=%u rc=%d persistent=0\r\n", monitor_sampling_interval_ms(), ret);
+        return MONITOR_COMMAND_STATUS;
+    }
+    usb_print("[command] unknown command; type help\r\n");
+    return 0;
+}
+
+uint32_t monitor_diagnostics_commands(bool usb_connected, int64_t last_sample_start)
+{
+    uint32_t actions = 0;
+    uint8_t byte;
+    /* Drain but never execute commands while USB is absent or status is unknown. */
+    while (true) {
+        /* Flush the entire queue on loss, so a truncated suffix cannot become
+         * a valid command. Protect reset against the RX interrupt producer. */
+        unsigned int key = irq_lock();
+        bool overflow = atomic_set(&rx_overflow, 0) != 0;
+        if (overflow) {
+            ring_buf_reset(&rx_buffer);
+            discard_line = true;
+            command_length = 0;
+        }
+        uint32_t count = ring_buf_get(&rx_buffer, &byte, 1);
+        irq_unlock(key);
+        if (overflow && usb_connected) {
+            usb_print("[command] RX overflow; queue discarded; send newline then retry\r\n");
+        }
+        if (count != 1) { break; }
+        if (!usb_connected) { continue; }
+        if (byte == '\r' || byte == '\n') {
+            if (!discard_line) {
+                command_line[command_length] = '\0';
+                actions |= execute_command(last_sample_start);
+            } else {
+                usb_print("[command] invalid/overlong line discarded\r\n");
+            }
+            command_length = 0;
+            discard_line = false;
+        } else if (byte == '\b' || byte == 127) {
+            if (command_length) { command_length--; }
+        } else if (!discard_line) {
+            if ((byte < 32 && byte != '\t') || byte > 126 || command_length >= sizeof(command_line) - 1) {
+                discard_line = true;
+            } else {
+                command_line[command_length++] = (char)byte;
+            }
+        }
+    }
+    if (!usb_connected) {
+        command_length = 0;
+        discard_line = false;
+    }
+    return actions;
 }

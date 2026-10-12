@@ -3,8 +3,8 @@
 #include <zephyr/dt-bindings/sensor/stcc4.h>
 
 / {
-    chosen { zephyr,display = &epaper; };
     epaper_bus: epaper-bus {
+        status = "disabled";
         compatible = "zephyr,mipi-dbi-spi";
         spi-dev = <&spi2>;
         dc-gpios = <&gpio0 16 GPIO_ACTIVE_HIGH>;
@@ -13,6 +13,7 @@
         #address-cells = <1>;
         #size-cells = <0>;
         epaper: display@0 {
+            status = "disabled";
             compatible = "solomon,ssd1681";
             reg = <0>;
             mipi-max-frequency = <1000000>;
@@ -91,7 +92,7 @@
 };
 &spi2 {
     compatible = "nordic,nrf-spim";
-    status = "okay";
+    status = "disabled";
     cs-gpios = <&gpio0 15 GPIO_ACTIVE_LOW>;
     pinctrl-0 = <&co2_spi_default>;
     pinctrl-1 = <&co2_spi_sleep>;
