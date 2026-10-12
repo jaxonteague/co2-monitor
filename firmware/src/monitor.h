@@ -4,6 +4,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define MONITOR_SAMPLE_DEFAULT_MS (5U * 60U * 1000U)
+#define MONITOR_SAMPLE_MIN_MS 5000U
+#define MONITOR_SAMPLE_MAX_MS (10U * 60U * 1000U)
+
+uint32_t monitor_sampling_interval_ms(void);
+/* Takes effect on the next scheduler check, relative to the last sample start. */
+int monitor_sampling_set_interval_ms(uint32_t requested_ms);
+
 /* Shared data for the display and any future transport. No radio dependencies. */
 struct monitor_reading {
     int64_t timestamp_ms;

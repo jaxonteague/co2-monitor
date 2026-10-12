@@ -6,6 +6,7 @@
 - `display.c`: display readiness check and placeholder for screen layout/refresh.
 - `power.c`: PMIC USB detection, battery voltage, rough percentage and charger status.
 - `diagnostics.c`: periodic UART reports gated by USB power presence.
+- `sampling.c`: runtime-adjustable five-minute sensor sampling interval.
 
 All application code is C. No BLE implementation or configuration is included.
 A future communication module can consume `monitor_reading` without coupling
@@ -15,6 +16,7 @@ Unsupported/unimplemented functions return `-ENOTSUP`. Hardware failures return
 their driver error. Readings are cleared before an attempted fetch and only
 marked valid after all channels have been read successfully.
 
-The loop uses five-second measurement/diagnostic deadlines and polls USB about
+The loop uses five-minute measurement and five-second diagnostic deadlines and polls USB about
 once per second. Blocking STCC4 conversions and I2C/UART transfers can add timing
 jitter. Later work can move these tasks onto separate work queues if necessary.
+See `../SAMPLING.md` for sleep sequencing and the adaptive sampling API.

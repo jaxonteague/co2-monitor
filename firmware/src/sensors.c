@@ -3,10 +3,34 @@
 #include <errno.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/sensor.h>
+#include <zephyr/drivers/i2c.h>
 #include <zephyr/kernel.h>
 
 #if defined(CONFIG_STCC4) && DT_NODE_HAS_STATUS(DT_NODELABEL(co2_sensor), okay)
 static const struct device *const sensor = DEVICE_DT_GET(DT_NODELABEL(co2_sensor));
+static const struct i2c_dt_spec sensor_bus = I2C_DT_SPEC_GET(DT_NODELABEL(co2_sensor));
+K_MUTEX_DEFINE(sensor_lock);
+BUILD_ASSERT(DT_PROP(DT_NODELABEL(co2_sensor), measurement_mode) == 1,
+             "Sleep sequencing requires STCC4 single-shot mode");
+
+static int enter_sleep(void)
+{
+    /* Datasheet section 3.4.7. Sleep retains compensation and ASC state. */
+    const uint8_t command[] = {0x36, 0x50};
+    int ret = i2c_write_dt(&sensor_bus, command, sizeof(command));
+    k_msleep(1);
+    return ret;
+}
+
+static void wake_sensor(void)
+{
+    const uint8_t wake = 0x00;
+    /* Datasheet section 3.4.8: wake payload is deliberately NOT ACKed.
+     * The subsequent measurement command verifies successful communication.
+     */
+    (void)i2c_write_dt(&sensor_bus, &wake, sizeof(wake));
+    k_msleep(5);
+}
 
 static int32_t to_milliunits(const struct sensor_value *value)
 {
@@ -17,7 +41,14 @@ static int32_t to_milliunits(const struct sensor_value *value)
 int monitor_sensor_init(void)
 {
 #if defined(CONFIG_STCC4) && DT_NODE_HAS_STATUS(DT_NODELABEL(co2_sensor), okay)
-    return device_is_ready(sensor) ? 0 : -ENODEV;
+    if (!device_is_ready(sensor) || !i2c_is_ready_dt(&sensor_bus)) {
+        return -ENODEV;
+    }
+    k_mutex_lock(&sensor_lock, K_FOREVER);
+    wake_sensor();
+    int ret = enter_sleep();
+    k_mutex_unlock(&sensor_lock);
+    return ret;
 #else
     return -ENOTSUP;
 #endif
@@ -31,36 +62,47 @@ int monitor_sensor_read(struct monitor_reading *reading)
     *reading = (struct monitor_reading){0};
 #if defined(CONFIG_STCC4) && DT_NODE_HAS_STATUS(DT_NODELABEL(co2_sensor), okay)
     struct sensor_value co2, temperature, humidity;
-    int ret = monitor_sensor_init();
-
-    if (ret != 0) {
-        return ret;
+    if (!device_is_ready(sensor) || !i2c_is_ready_dt(&sensor_bus)) {
+        return -ENODEV;
     }
+    k_mutex_lock(&sensor_lock, K_FOREVER);
+    wake_sensor();
     /* Single-shot conversion blocks this application thread for about 500 ms.
      * STCC4 obtains temperature/humidity from its attached SHT41.
      */
-    ret = sensor_sample_fetch(sensor);
+    int ret = sensor_sample_fetch(sensor);
     if (ret != 0) {
-        return ret;
+        goto sleep;
     }
     ret = sensor_channel_get(sensor, SENSOR_CHAN_CO2, &co2);
     if (ret != 0) {
-        return ret;
+        goto sleep;
     }
     ret = sensor_channel_get(sensor, SENSOR_CHAN_AMBIENT_TEMP, &temperature);
     if (ret != 0) {
-        return ret;
+        goto sleep;
     }
     ret = sensor_channel_get(sensor, SENSOR_CHAN_HUMIDITY, &humidity);
     if (ret != 0) {
-        return ret;
+        goto sleep;
     }
     reading->co2_ppm = co2.val1;
     reading->temperature_millic = to_milliunits(&temperature);
     reading->humidity_millipercent = to_milliunits(&humidity);
     reading->timestamp_ms = k_uptime_get();
     reading->valid = true;
-    return 0;
+sleep:
+    /* Attempt sleep even after a failed fetch. Preserve the fetch error,
+     * but report sleep failure if the measurement itself succeeded.
+     */
+    {
+        int sleep_ret = enter_sleep();
+        if (ret == 0) {
+            ret = sleep_ret;
+        }
+    }
+    k_mutex_unlock(&sensor_lock);
+    return ret;
 #else
     return -ENOTSUP;
 #endif

@@ -19,6 +19,7 @@ west build -b nrf52dk/nrf52832 -d build-peripherals . -- '-DEXTRA_CONF_FILE=peri
 The application fetches STCC4 CO2/temperature/humidity and nPM1300 battery
 voltage. UART diagnostics are gated by PMIC USB power presence. Display drawing
 remains a TODO. See `POWER_AND_DIAGNOSTICS.md` for timing and battery settings.
+STCC4 now sleeps between five-minute single-shot samples; see `SAMPLING.md`.
 
 | Component | Integration | Application API |
 |---|---|---|

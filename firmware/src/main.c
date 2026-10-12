@@ -1,7 +1,6 @@
 #include <zephyr/kernel.h>
 #include "monitor.h"
 
-#define SAMPLE_INTERVAL_MS 5000
 #define DIAGNOSTIC_INTERVAL_MS 5000
 #define USB_POLL_INTERVAL_MS 1000
 
@@ -12,17 +11,18 @@ int main(void)
     int sensor_error = monitor_sensor_init();
     int power_error = monitor_power_init();
     int display_error = monitor_display_init();
-    int64_t next_sample = 0;
+    int64_t last_sample_start = -1;
     int64_t next_report = 0;
     bool was_connected = false;
 
     while (1) {
         int64_t now = k_uptime_get();
-        if (now >= next_sample) {
+        if (last_sample_start < 0 ||
+            now - last_sample_start >= monitor_sampling_interval_ms()) {
+            last_sample_start = now;
             sensor_error = monitor_sensor_read(&reading);
             power_error = monitor_power_read(&battery);
             (void)monitor_display_update(&reading, &battery);
-            next_sample = now + SAMPLE_INTERVAL_MS;
         }
         bool connected = false;
         int usb_error = monitor_power_usb_present(&connected);

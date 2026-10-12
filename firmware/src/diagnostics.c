@@ -37,6 +37,9 @@ void monitor_diagnostics_report(const struct monitor_reading *reading,
     usb_print("\r\n[diag] uptime_ms=%lld usb=present sensor_rc=%d power_rc=%d display_rc=%d\r\n",
               (long long)k_uptime_get(), sensor_error, power_error, display_error);
     if (reading->valid) {
+        usb_print("[sampling] interval_ms=%u reading_age_ms=%lld\r\n",
+                  (unsigned int)monitor_sampling_interval_ms(),
+                  (long long)(k_uptime_get() - reading->timestamp_ms));
         usb_print("[sensor] co2_ppm=%d temperature_mC=%d humidity_milli_pct=%d\r\n",
                   reading->co2_ppm, reading->temperature_millic,
                   reading->humidity_millipercent);
