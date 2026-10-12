@@ -1,0 +1,49 @@
+/* Temporary nrf52dk/nrf52832 base; replace with a custom board later.
+ * Remove evaluation-board devices so they cannot claim this PCB's pins.
+ */
+#include <zephyr/dt-bindings/pinctrl/nrf-pinctrl.h>
+/ {
+    /delete-node/ leds;
+    /delete-node/ buttons;
+    /delete-node/ pwmleds;
+    aliases {
+        /delete-property/ led0;
+        /delete-property/ led1;
+        /delete-property/ led2;
+        /delete-property/ led3;
+        /delete-property/ pwm-led0;
+        /delete-property/ sw0;
+        /delete-property/ sw1;
+        /delete-property/ sw2;
+        /delete-property/ sw3;
+        /delete-property/ mcuboot-button0;
+        /delete-property/ mcuboot-led0;
+    };
+};
+&pinctrl {
+    co2_uart_default: co2_uart_default {
+        group1 { psels = <NRF_PSEL(UART_TX, 0, 6)>, <NRF_PSEL(UART_RX, 0, 7)>; };
+    };
+    co2_uart_sleep: co2_uart_sleep {
+        group1 {
+            psels = <NRF_PSEL(UART_TX, 0, 6)>, <NRF_PSEL(UART_RX, 0, 7)>;
+            low-power-enable;
+        };
+    };
+};
+&uart0 {
+    status = "okay";
+    current-speed = <115200>;
+    /delete-property/ hw-flow-control;
+    pinctrl-0 = <&co2_uart_default>;
+    pinctrl-1 = <&co2_uart_sleep>;
+    pinctrl-names = "default", "sleep";
+};
+&i2c0 { status = "disabled"; };
+&i2c1 { status = "disabled"; };
+&spi0 { status = "disabled"; };
+&spi1 { status = "disabled"; };
+&spi2 { status = "disabled"; };
+&pwm0 { status = "disabled"; };
+&adc { status = "disabled"; };
+&nfct { status = "disabled"; };

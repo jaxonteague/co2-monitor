@@ -1,0 +1,23 @@
+{
+  "folders": [{ "path": "." }],
+  "extensions": {
+    "recommendations": [
+      "openai.chatgpt",
+      "nordic-semiconductor.nrf-connect-extension-pack",
+      "twxs.cmake",
+      "EditorConfig.EditorConfig"
+    ]
+  },
+  "settings": {
+    "files.exclude": { "**/build": true },
+    "search.exclude": { "**/build*/**": true, "**/out/**": true },
+    "files.insertFinalNewline": true,
+    "files.trimTrailingWhitespace": true,
+    "editor.rulers": [100],
+    "C_Cpp.default.compileCommands": "${workspaceFolder}/build/compile_commands.json",
+    "cortex-debug.JLinkGDBServerPath": "C:/Users/jaxon/SEGGER/JLink/JLinkGDBServerCL.exe",
+    "terminal.integrated.env.windows": {
+      "PATH": "C:\\Users\\jaxon\\SEGGER\\JLink;${env:PATH}"
+    }
+  }
+}
