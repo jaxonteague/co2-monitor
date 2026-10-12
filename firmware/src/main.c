@@ -6,6 +6,8 @@
 
 int main(void)
 {
+    /* Reserve D7 for future status indications; leave all channels off. */
+    (void)monitor_rgb_init();
     struct monitor_reading reading = {0};
     struct battery_status battery = {0};
     int sensor_error = monitor_sensor_init();

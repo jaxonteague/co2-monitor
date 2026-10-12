@@ -36,6 +36,9 @@ struct battery_status {
 };
 
 int monitor_sensor_init(void);
+/* D7 on/off channels; no PWM, blinking policy or BLE dependencies yet. */
+int monitor_rgb_init(void);
+int monitor_rgb_set(bool red, bool green, bool blue);
 int monitor_sensor_read(struct monitor_reading *reading);
 int monitor_display_init(void);
 int monitor_display_update(const struct monitor_reading *reading,

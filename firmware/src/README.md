@@ -7,6 +7,11 @@
 - `power.c`: PMIC USB detection, battery voltage, rough percentage and charger status.
 - `diagnostics.c`: periodic UART reports gated by USB power presence.
 - `sampling.c`: runtime-adjustable five-minute sensor sampling interval.
+- `rgb.c`: unused D7 RGB control template. Startup sets red P0.05, green P0.04,
+  and blue P0.03 inactive. Q4/Q3/Q2 make these active-high signals despite the
+  LED's common anode. Future code can call `monitor_rgb_set(red, green, blue)`
+  with boolean channels (all false turns it off); check the returned error.
+  No blinking, PWM, automatic status policy, or BLE integration is enabled.
 
 All application code is C. No BLE implementation or configuration is included.
 A future communication module can consume `monitor_reading` without coupling

@@ -2,10 +2,18 @@
  * Remove evaluation-board devices so they cannot claim this PCB's pins.
  */
 #include <zephyr/dt-bindings/pinctrl/nrf-pinctrl.h>
+#include <zephyr/dt-bindings/gpio/gpio.h>
 / {
     /delete-node/ leds;
     /delete-node/ buttons;
     /delete-node/ pwmleds;
+    user_rgb: user-rgb {
+        compatible = "gpio-leds";
+        /* D7 is switched by Q4/Q3/Q2: gate high turns each colour on. */
+        user_rgb_red: red { gpios = <&gpio0 5 GPIO_ACTIVE_HIGH>; };
+        user_rgb_green: green { gpios = <&gpio0 4 GPIO_ACTIVE_HIGH>; };
+        user_rgb_blue: blue { gpios = <&gpio0 3 GPIO_ACTIVE_HIGH>; };
+    };
     aliases {
         /delete-property/ led0;
         /delete-property/ led1;

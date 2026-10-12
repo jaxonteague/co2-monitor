@@ -34,6 +34,17 @@ Actual charging can be lower than 500 mA due to source limits, system load,
 thermal regulation and the constant-voltage taper. Without an NTC, the board cannot provide
 battery-temperature-based charging protection.
 
+## PMIC status LED
+
+The schematic's D6 RGB LED connects LED0 through R1 to blue, LED1 through
+R13 to green, and LED2 through R12 to red. The nPM1300 LED driver configures
+green in built-in charging mode and red in built-in error mode. Blue is in
+host mode and explicitly switched off during application initialization,
+including after an MCU-only reset. No application polling or blinking loop
+controls the green/red indications. Green indicates charging, rather than
+a separate charge-complete indication; red indicates the PMIC's error signal.
+These modes are applied during firmware startup and require hardware validation.
+
 ## Approximate percentage
 
 No Nordic fuel-gauge library or battery model is used. Battery millivolts are

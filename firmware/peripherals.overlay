@@ -53,6 +53,13 @@
     pmic: pmic@6b {
         compatible = "nordic,npm1300";
         reg = <0x6b>;
+        pmic_leds: leds {
+            compatible = "nordic,npm1300-led";
+            /* D6: LED0 blue, LED1 green, LED2 red. */
+            nordic,led0-mode = "host";
+            nordic,led1-mode = "charging";
+            nordic,led2-mode = "error";
+        };
         charger: charger {
             compatible = "nordic,npm1300-charger";
             /* User-selected: 4.2V termination, 500mA maximum charge current. */

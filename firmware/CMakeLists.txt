@@ -8,4 +8,5 @@ target_sources(app PRIVATE
     src/power.c
     src/diagnostics.c
     src/sampling.c
+    src/rgb.c
 )

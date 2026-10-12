@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <zephyr/device.h>
+#include <zephyr/drivers/led.h>
 #include <zephyr/drivers/sensor.h>
 #include <zephyr/drivers/sensor/npm13xx_charger.h>
 
@@ -24,6 +25,13 @@ int monitor_power_init(void)
 {
 #if defined(CONFIG_NPM13XX_CHARGER) && DT_NODE_HAS_STATUS(DT_NODELABEL(charger), okay)
     if (!device_is_ready(charger)) { return -ENODEV; }
+#if defined(CONFIG_LED_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(pmic_leds), okay)
+    const struct device *const leds = DEVICE_DT_GET(DT_NODELABEL(pmic_leds));
+    if (!device_is_ready(leds)) { return -ENODEV; }
+    /* Clear blue even after an MCU-only reset; green/red stay PMIC-controlled. */
+    power_setup_error = led_off(leds, 0);
+    if (power_setup_error != 0) { return power_setup_error; }
+#endif
     /* Cell settings are confirmed; the driver applies 4.2V / 500mA.
      * USB input starts at 100mA until source capability is checked below.
      */
