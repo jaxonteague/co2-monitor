@@ -55,7 +55,9 @@ The CH340K USB-to-UART connection alone does not provide SWD programming.
 Repair the swapped J3 SWDIO/SWO wiring before using that connector:
 U6 pad 44 -> J3 pin 4; U6 pad 36 -> J3 pin 8.
 Open the CH340 serial port at 115200 baud, 8N1, without hardware flow control.
-Expected output: a startup banner and an `Alive` message every five seconds.
+Use the peripheral build for USB-gated diagnostics about every five seconds.
+The basic build stays silent because it has no PMIC-based USB detection.
+See `POWER_AND_DIAGNOSTICS.md` for battery settings and report format.
 
 ## Board connections confirmed from schematic
 
@@ -79,16 +81,13 @@ See `PERIPHERALS.md` for the optional native-driver configuration already added
 for STCC4, nPM1300, and the 200 x 200 SSD1681 display.
 
 - Create a dedicated custom board definition after confirming the SDK version.
-- Enable the shared I2C bus for nPM1300, STCC4 and M24512 EEPROM.
-- Implement SHT41 through its actual STCC4 connections; it is not directly
-  on the MCU I2C bus in the schematic.
-- Add nPM1300 configuration after confirming cell limits, charge current,
-  temperature monitoring and regulator requirements. No charging registers
-  are modified by this starter application.
-- Integrate Nordic's host-side fuel-gauge library and a suitable model for
-  the actual 14500 cell. nPM1300 supplies measurements; state-of-charge
-  estimation runs on the nRF52832. No external battery ADC divider is needed.
-- Add the display driver after identifying the panel/controller model.
+- Add the M24512 EEPROM driver to the existing shared I2C bus.
+- Validate STCC4/SHT41 readout and nPM1300 voltage/USB reporting on hardware.
+- Validate the configured 4.2V/500mA charging on hardware. No NTC is fitted;
+  see `POWER_AND_DIAGNOSTICS.md` for settings and limitations.
+- Use rough voltage-based battery percentage; model-based fuel gauging is
+  intentionally excluded. No external battery ADC divider is needed.
+- Implement display layout and validate the SSD1681 panel refresh settings.
 - Add BLE and power management after basic board bring-up works.
 
-The initial serial heartbeat is for bring-up, not low-power operation.
+Periodic USB diagnostics are for bring-up; full low-power operation is future work.

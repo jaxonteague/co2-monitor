@@ -16,17 +16,15 @@ Or use an SDK-enabled nRF Connect terminal from the space-free firmware path:
 west build -b nrf52dk/nrf52832 -d build-peripherals . -- '-DEXTRA_CONF_FILE=peripherals.conf' '-DEXTRA_DTC_OVERLAY_FILE=peripherals.overlay'
 ```
 
-The current application still prints its UART heartbeat. Enabled drivers
-initialize at boot, but no application measurement/display loop is added yet.
-This configuration compiled successfully with SDK v3.4.1 on 2026-10-12,
-using 48,760 bytes of flash and 6,272 bytes of static RAM. Framebuffer runtime
-allocation and later application features add to that RAM usage.
+The application fetches STCC4 CO2/temperature/humidity and nPM1300 battery
+voltage. UART diagnostics are gated by PMIC USB power presence. Display drawing
+remains a TODO. See `POWER_AND_DIAGNOSTICS.md` for timing and battery settings.
 
 | Component | Integration | Application API |
 |---|---|---|
 | STCC4 | Native driver at I2C address 0x64; single-shot mode | `sensor_sample_fetch()` and `sensor_channel_get()` |
 | SHT41 | Controlled by STCC4 on its separate sensor bus | Read temperature and humidity through STCC4 |
-| nPM1300 | Native base MFD driver at 0x6b | `zephyr/drivers/mfd/npm13xx.h` |
+| nPM1300 | MFD, charger measurement and BUCK2 regulator drivers at 0x6b | Sensor and regulator APIs |
 | SSD1681 | Native SSD16XX through MIPI DBI SPI, 200 x 200 | Zephyr display API and character framebuffer |
 
 Shared I2C is configured at 400 kHz on P0.11/P0.12. Display pins follow
@@ -36,10 +34,10 @@ BUSY P0.19. SPI starts at 1 MHz. No MISO is assigned.
 Display full refresh uses controller OTP settings; the exact panel waveform
 and appearance must be checked on hardware. Partial refresh is not enabled.
 
-Charger, regulator, and PMIC GPIO child drivers are not configured yet. Fuel
-gauging is not enabled: a suitable battery model and measurement setup remain
-necessary. The nPM1300 base driver does initialize the PMIC; this configuration
-is not a passive bus scan. No charging current or voltage is set by this overlay.
+The charger is enabled at 4.2V with a user-selected 500mA limit (about 0.42C of 1200mAh),
+with USB input limits adapted to source capability. BUCK2 supplies 3.0V. No NTC is fitted.
+No model-based fuel gauging is used; only an uncalibrated voltage estimate.
+PMIC GPIO interrupt configuration remains future work.
 
 The STCC4 sensor driver is sufficient for ordinary CO2/temperature/humidity
 readout. Sensirion's C library remains an option if calibration or advanced

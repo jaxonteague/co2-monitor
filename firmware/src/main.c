@@ -1,12 +1,41 @@
 #include <zephyr/kernel.h>
-#include <zephyr/sys/printk.h>
+#include "monitor.h"
+
+#define SAMPLE_INTERVAL_MS 5000
+#define DIAGNOSTIC_INTERVAL_MS 5000
+#define USB_POLL_INTERVAL_MS 1000
 
 int main(void)
 {
-    printk("CO2 monitor: BMD-300 bring-up\n");
+    struct monitor_reading reading = {0};
+    struct battery_status battery = {0};
+    int sensor_error = monitor_sensor_init();
+    int power_error = monitor_power_init();
+    int display_error = monitor_display_init();
+    int64_t next_sample = 0;
+    int64_t next_report = 0;
+    bool was_connected = false;
+
     while (1) {
-        printk("Alive: %lld ms\n", (long long)k_uptime_get());
-        k_sleep(K_SECONDS(5));
+        int64_t now = k_uptime_get();
+        if (now >= next_sample) {
+            sensor_error = monitor_sensor_read(&reading);
+            power_error = monitor_power_read(&battery);
+            (void)monitor_display_update(&reading, &battery);
+            next_sample = now + SAMPLE_INTERVAL_MS;
+        }
+        bool connected = false;
+        int usb_error = monitor_power_usb_present(&connected);
+        connected = usb_error == 0 && connected;
+        now = k_uptime_get();
+        if (connected && (!was_connected || now >= next_report)) {
+            power_error = monitor_power_read(&battery);
+            monitor_diagnostics_report(&reading, &battery, sensor_error,
+                                        power_error, display_error);
+            next_report = now + DIAGNOSTIC_INTERVAL_MS;
+        }
+        was_connected = connected;
+        k_sleep(K_MSEC(USB_POLL_INTERVAL_MS));
     }
     return 0;
 }

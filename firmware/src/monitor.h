@@ -1,0 +1,43 @@
+#ifndef CO2_MONITOR_H
+#define CO2_MONITOR_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* Shared data for the display and any future transport. No radio dependencies. */
+struct monitor_reading {
+    int64_t timestamp_ms;
+    int32_t co2_ppm;
+    int32_t temperature_millic;
+    int32_t humidity_millipercent;
+    bool valid;
+};
+
+struct battery_status {
+    int32_t voltage_mv;
+    bool voltage_valid;
+    bool charging;
+    bool charging_valid;
+    bool usb_present;
+    bool usb_valid;
+    uint8_t charger_status;
+    uint8_t charger_error;
+    bool charger_status_valid;
+    uint8_t rough_percent;
+    bool rough_percent_valid;
+};
+
+int monitor_sensor_init(void);
+int monitor_sensor_read(struct monitor_reading *reading);
+int monitor_display_init(void);
+int monitor_display_update(const struct monitor_reading *reading,
+                           const struct battery_status *battery);
+int monitor_power_init(void);
+int monitor_power_read(struct battery_status *battery);
+int monitor_power_usb_present(bool *present);
+uint8_t monitor_battery_rough_percent(int32_t voltage_mv);
+void monitor_diagnostics_report(const struct monitor_reading *reading,
+    const struct battery_status *battery, int sensor_error, int power_error,
+    int display_error);
+
+#endif

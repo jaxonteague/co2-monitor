@@ -53,7 +53,28 @@
     pmic: pmic@6b {
         compatible = "nordic,npm1300";
         reg = <0x6b>;
-        /* Charger/regulator children are deliberately omitted until settings are verified. */
+        charger: charger {
+            compatible = "nordic,npm1300-charger";
+            /* User-selected: 4.2V termination, 500mA maximum charge current. */
+            term-microvolt = <4200000>;
+            current-microamp = <500000>;
+            term-current-percent = <10>;
+            dischg-limit-microamp = <1000000>;
+            vbus-limit-microamp = <100000>;
+            thermistor-ohms = <0>;
+            thermistor-beta = <0>;
+            charging-enable;
+        };
+        regulators {
+            compatible = "nordic,npm1300-regulator";
+            /* Schematic VOUT2 supplies the MCU 3V rail. */
+            BUCK2 {
+                regulator-init-microvolt = <3000000>;
+                regulator-min-microvolt = <3000000>;
+                regulator-max-microvolt = <3000000>;
+                regulator-always-on;
+            };
+        };
     };
     co2_sensor: sensor@64 {
         compatible = "sensirion,stcc4";
