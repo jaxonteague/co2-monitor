@@ -1,0 +1,71 @@
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/pinctrl/nrf-pinctrl.h>
+#include <zephyr/dt-bindings/sensor/stcc4.h>
+
+/ {
+    chosen { zephyr,display = &epaper; };
+    epaper_bus: epaper-bus {
+        compatible = "zephyr,mipi-dbi-spi";
+        spi-dev = <&spi2>;
+        dc-gpios = <&gpio0 16 GPIO_ACTIVE_HIGH>;
+        reset-gpios = <&gpio0 17 GPIO_ACTIVE_LOW>;
+        write-only;
+        #address-cells = <1>;
+        #size-cells = <0>;
+        epaper: display@0 {
+            compatible = "solomon,ssd1681";
+            reg = <0>;
+            mipi-max-frequency = <1000000>;
+            width = <200>;
+            height = <200>;
+            busy-gpios = <&gpio0 19 GPIO_ACTIVE_HIGH>;
+            /* Use OTP full-refresh settings. Partial refresh needs panel validation. */
+        };
+    };
+};
+&pinctrl {
+    co2_i2c_default: co2_i2c_default {
+        group1 { psels = <NRF_PSEL(TWIM_SDA, 0, 11)>, <NRF_PSEL(TWIM_SCL, 0, 12)>; };
+    };
+    co2_i2c_sleep: co2_i2c_sleep {
+        group1 {
+            psels = <NRF_PSEL(TWIM_SDA, 0, 11)>, <NRF_PSEL(TWIM_SCL, 0, 12)>;
+            low-power-enable;
+        };
+    };
+    co2_spi_default: co2_spi_default {
+        group1 { psels = <NRF_PSEL(SPIM_SCK, 0, 13)>, <NRF_PSEL(SPIM_MOSI, 0, 14)>; };
+    };
+    co2_spi_sleep: co2_spi_sleep {
+        group1 {
+            psels = <NRF_PSEL(SPIM_SCK, 0, 13)>, <NRF_PSEL(SPIM_MOSI, 0, 14)>;
+            low-power-enable;
+        };
+    };
+};
+&i2c0 {
+    compatible = "nordic,nrf-twim";
+    status = "okay";
+    clock-frequency = <400000>;
+    pinctrl-0 = <&co2_i2c_default>;
+    pinctrl-1 = <&co2_i2c_sleep>;
+    pinctrl-names = "default", "sleep";
+    pmic: pmic@6b {
+        compatible = "nordic,npm1300";
+        reg = <0x6b>;
+        /* Charger/regulator children are deliberately omitted until settings are verified. */
+    };
+    co2_sensor: sensor@64 {
+        compatible = "sensirion,stcc4";
+        reg = <0x64>;
+        measurement-mode = <STCC4_DT_MODE_SINGLE_SHOT>;
+    };
+};
+&spi2 {
+    compatible = "nordic,nrf-spim";
+    status = "okay";
+    cs-gpios = <&gpio0 15 GPIO_ACTIVE_LOW>;
+    pinctrl-0 = <&co2_spi_default>;
+    pinctrl-1 = <&co2_spi_sleep>;
+    pinctrl-names = "default", "sleep";
+};

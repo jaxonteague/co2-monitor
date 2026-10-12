@@ -1,7 +1,8 @@
 # CO2 monitor firmware
 
 Minimal nRF Connect SDK / Zephyr UART bring-up for the BMD-300 (nRF52832,
-512 KiB flash / 64 KiB RAM). This scaffold has not been compiled yet.
+512 KiB flash / 64 KiB RAM). Successfully compiled with nRF Connect SDK
+v3.4.1 (Zephyr 4.4.2) on 2026-10-12; not yet tested on hardware.
 
 ## Install and open
 
@@ -11,6 +12,11 @@ Minimal nRF Connect SDK / Zephyr UART bring-up for the BMD-300 (nRF52832,
    project, so edits through either path affect the same files. Always use
    the space-free path for Nordic applications, terminals and build folders.
    All firmware editor configuration is kept inside `firmware`.
+   The workspace also opens the installed `C:\ncs\v3.4.1` SDK as a second
+   folder so Nordic can discover its west workspace even if CMake registry
+   discovery fails. This references the SDK in place; it does not copy it
+   into the project. The existing build has explicit local Nordic SDK and
+   toolchain metadata in `build/.vscode-nrf-connect.json`.
 2. Open Nordic's nRF Connect sidebar, then **Install SDK** / **Manage SDKs**.
 3. Install a stable SDK release and its matching toolchain together. Prefer
    the pre-packaged installation at `C:\ncs`; avoid preview releases.
@@ -18,7 +24,8 @@ Minimal nRF Connect SDK / Zephyr UART bring-up for the BMD-300 (nRF52832,
 5. Add a build configuration using `nrf52dk/nrf52832`. `app.overlay` remaps
    UART and removes DK LEDs/buttons. This is a temporary base for bring-up,
    not a claim that this PCB is an nRF52 DK.
-6. Build. Fix any SDK-version compatibility issues before flashing.
+6. Build. The verified SDK v3.4.1 build uses sysbuild and places the application
+   ELF at `build/firmware/zephyr/zephyr.elf`.
 
 From an **nRF Connect terminal** with the installed SDK/toolchain selected:
 
@@ -67,6 +74,9 @@ Expected output: a startup banner and an `Alive` message every five seconds.
 | 32.768 kHz crystal | P0.00 / P0.01 | 13 / 14 |
 
 ## Next firmware stages
+
+See `PERIPHERALS.md` for the optional native-driver configuration already added
+for STCC4, nPM1300, and the 200 x 200 SSD1681 display.
 
 - Create a dedicated custom board definition after confirming the SDK version.
 - Enable the shared I2C bus for nPM1300, STCC4 and M24512 EEPROM.

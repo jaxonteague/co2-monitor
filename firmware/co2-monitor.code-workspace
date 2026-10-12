@@ -1,5 +1,8 @@
 {
-  "folders": [{ "path": "." }],
+  "folders": [
+    { "name": "firmware", "path": "." },
+    { "name": "Nordic SDK v3.4.1", "path": "C:/ncs/v3.4.1" }
+  ],
   "extensions": {
     "recommendations": [
       "openai.chatgpt",
@@ -9,12 +12,13 @@
     ]
   },
   "settings": {
+    "nrf-connect.applications": ["C:/Projects/co2-monitor/firmware"],
     "files.exclude": { "**/build": true },
     "search.exclude": { "**/build*/**": true, "**/out/**": true },
     "files.insertFinalNewline": true,
     "files.trimTrailingWhitespace": true,
     "editor.rulers": [100],
-    "C_Cpp.default.compileCommands": "${workspaceFolder}/build/compile_commands.json",
+    "C_Cpp.default.compileCommands": "${workspaceFolder:firmware}/build/firmware/compile_commands.json",
     "cortex-debug.JLinkGDBServerPath": "C:/Users/jaxon/SEGGER/JLink/JLinkGDBServerCL.exe",
     "terminal.integrated.env.windows": {
       "PATH": "C:\\Users\\jaxon\\SEGGER\\JLink;${env:PATH}"
