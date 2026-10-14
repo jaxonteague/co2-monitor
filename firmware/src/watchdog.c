@@ -20,7 +20,7 @@ static bool started;
  *
  * @return 0 on successful setup, or a negative device or watchdog-driver error.
  */
-int monitor_watchdog_init(void)
+int watchdog_init(void)
 {
     if (!device_is_ready(watchdog)) { return -ENODEV; }
     const struct wdt_timeout_cfg timeout = {
@@ -41,7 +41,7 @@ int monitor_watchdog_init(void)
  *
  * @return 0 on success, or a negative error if setup failed or feeding fails.
  */
-int monitor_watchdog_feed(void)
+int watchdog_feed(void)
 {
     if (!started) { return -ENODEV; }
     return wdt_feed(watchdog, channel);

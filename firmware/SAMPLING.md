@@ -22,10 +22,10 @@ power consumption, and must be measured on this PCB.
 
 ```c
 /* Default active policy: five minutes. */
-monitor_sampling_set_interval_ms(5U * 60U * 1000U);
+sampling_set_interval_ms(5U * 60U * 1000U);
 /* Example future idle policy: ten minutes. */
-monitor_sampling_set_interval_ms(10U * 60U * 1000U);
-uint32_t current_ms = monitor_sampling_interval_ms();
+sampling_set_interval_ms(10U * 60U * 1000U);
+uint32_t current_ms = sampling_interval_ms();
 ```
 
 The setter is atomic and returns 0 on success or -EINVAL outside 5000..600000 ms.

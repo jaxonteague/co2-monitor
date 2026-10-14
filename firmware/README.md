@@ -65,8 +65,8 @@ See `POWER_AND_DIAGNOSTICS.md` for battery settings and report format.
 |---|---|---|
 | UART TX / RX | P0.06 / P0.07 | 22 / 23 |
 | I2C SDA / SCL | P0.11 / P0.12 | 27 / 28 |
-| E-ink SCK / MOSI / CS / DC | P0.13 / .14 / .15 / .16 | 31 / 32 / 33 / 34 |
-| E-ink RESET / BUSY | P0.17 / P0.19 | 35 / 37 |
+| epaper SCK / MOSI / CS / DC | P0.13 / .14 / .15 / .16 | 31 / 32 / 33 / 34 |
+| epaper RESET / BUSY | P0.17 / P0.19 | 35 / 37 |
 | SWO / DEBUG test point / RESET | P0.18 / P0.20 / P0.21 | 36 / 38 / 39 |
 | User button | P0.22 | 40 |
 | RGB red / green / blue | P0.05 / P0.04 / P0.03 | 21 / 20 / 19 |

@@ -4,7 +4,7 @@ project(co2_monitor)
 target_sources(app PRIVATE
     src/main.c
     src/sensors.c
-    src/display.c
+    src/epaper.c
     src/power.c
     src/diagnostics.c
     src/sampling.c

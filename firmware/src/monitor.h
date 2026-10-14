@@ -9,13 +9,19 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* Periodic UART reporting while USB is connected. */
+#define DIAGNOSTICS_REPORT_INTERVAL_MS 5000U
+/* USB polling is used only when PMIC interrupts/status are unavailable. */
+#define POWER_USB_FALLBACK_POLL_INTERVAL_MS 1000U
+
 #define MONITOR_SAMPLE_DEFAULT_MS (5U * 60U * 1000U)
 #define MONITOR_SAMPLE_MIN_MS 5000U
 #define MONITOR_SAMPLE_MAX_MS (10U * 60U * 1000U)
-#define MONITOR_BATTERY_WARN_MV 3400
-#define MONITOR_BATTERY_CRITICAL_MV 3200
-#define MONITOR_BATTERY_RECOVER_MV 3500
-#define MONITOR_BATTERY_CHECK_MS 30000U
+/* Recovery threshold for returning to normal; keeps low/critical hysteresis. */
+#define BATTERY_NORMAL_MV 3500
+#define BATTERY_LOW_MV 3400
+#define BATTERY_CRITICAL_MV 3200
+#define BATTERY_CHECK_INTERVAL_MS 30000U
 #define MONITOR_SENSOR_MAX_RETRIES 2U
 /* Keep the hardware watchdog running through the longest permitted idle. */
 #define MONITOR_WATCHDOG_TIMEOUT_MS (MONITOR_SAMPLE_MAX_MS + 30000U)
@@ -25,7 +31,7 @@
  *
  * @return Current sampling interval in milliseconds.
  */
-uint32_t monitor_sampling_interval_ms(void);
+uint32_t sampling_interval_ms(void);
 
 /**
  * @brief Validate and update the sampling interval, then wake the scheduler to recompute its
@@ -38,7 +44,7 @@ uint32_t monitor_sampling_interval_ms(void);
  * unchanged.
  * @note Changes are evaluated relative to the last sample start.
  */
-int monitor_sampling_set_interval_ms(uint32_t requested_ms);
+int sampling_set_interval_ms(uint32_t requested_ms);
 
 /* Shared data for the display and any future transport. No radio dependencies. */
 struct monitor_reading {
@@ -49,11 +55,16 @@ struct monitor_reading {
     bool valid;
 };
 
+enum battery_level {
+    BATTERY_NORMAL,
+    BATTERY_LOW,
+    BATTERY_CRITICAL,
+};
+
+/* Fresh measurements and persistent policy state share one battery interface. */
 struct battery_status {
     int32_t voltage_mv;
     bool voltage_valid;
-    bool charging;
-    bool charging_valid;
     bool usb_present;
     bool usb_valid;
     uint8_t charger_status;
@@ -61,6 +72,12 @@ struct battery_status {
     bool charger_status_valid;
     uint8_t rough_percent;
     bool rough_percent_valid;
+    /* Preserved by power_read(); updated only at battery-policy checkpoints. */
+    enum battery_level level;
+    uint8_t critical_readings;
+    bool policy_voltage_valid;
+    int read_error;
+    uint32_t read_failures;
 };
 
 /**
@@ -68,14 +85,14 @@ struct battery_status {
  *
  * @return 0 on successful sleep setup, or a negative readiness, I2C, or unsupported error.
  */
-int monitor_sensor_init(void);
+int sensor_init(void);
 
 /**
  * @brief Configure D7 status RGB GPIOs as inactive outputs and mark the module ready.
  *
  * @return 0 after all channels are configured off, or a negative GPIO/readiness error.
  */
-int monitor_status_rgb_init(void);
+int status_rgb_init(void);
 
 /**
  * @brief Set D7 red, green, and blue channels independently without PWM or a blinking policy.
@@ -87,7 +104,7 @@ int monitor_status_rgb_init(void);
  * @return 0 on success, or a negative error; earlier channels may already be changed if a later
  * write fails.
  */
-int monitor_status_rgb_set(bool red, bool green, bool blue);
+int status_rgb_set(bool red, bool green, bool blue);
 struct monitor_sensor_result {
     int measurement_error;
     int sleep_error;
@@ -102,12 +119,11 @@ struct monitor_diagnostic_status {
     uint32_t samples_failed;
     uint32_t consecutive_failures;
     uint32_t sleep_failures;
-    uint32_t power_failures;
     int sensor_init_error;
     int status_rgb_init_error;
     int board_io_init_error;
     int power_idle_init_error;
-    int power_error;
+    int power_init_error;
     uint32_t recovery_attempts;
     uint32_t recoveries_ok;
     uint32_t recoveries_exhausted;
@@ -126,25 +142,21 @@ struct monitor_diagnostic_status {
     struct monitor_sensor_result sensor;
 };
 
-enum monitor_battery_level {
-    MONITOR_BATTERY_NORMAL,
-    MONITOR_BATTERY_LOW,
-    MONITOR_BATTERY_CRITICAL,
-};
-struct monitor_battery_policy {
-    enum monitor_battery_level level;
-    uint8_t critical_readings;
-    bool measurement_valid;
-};
-
 /**
  * @brief Update voltage warning and critical state with confirmation and recovery hysteresis.
  *
- * @param policy Battery policy state to update; must not be null.
- * @param battery Latest battery and USB measurement snapshot.
+ * @param battery Fresh measurements and persistent policy state to update; must not be null.
  */
-void monitor_battery_policy_update(struct monitor_battery_policy *policy,
-                                   const struct battery_status *battery);
+void battery_policy_update(struct battery_status *battery);
+
+/**
+ * @brief Take a scheduled or recovery sample and update last-good readings and recovery counters.
+ * @param reading Last-good reading, replaced only after a successful measurement.
+ * @param status Sampling diagnostics and recovery state to update.
+ * @param retry true attempts sensor recovery first; false starts a fresh sampling cycle.
+ */
+void sampling_take(struct monitor_reading *reading,
+                   struct monitor_diagnostic_status *status, bool retry);
 
 /**
  * @brief Attempt I2C bus recovery and re-synchronize STCC4 wake/sleep without a shared-bus reset.
@@ -155,7 +167,7 @@ void monitor_battery_policy_update(struct monitor_battery_policy *policy,
  * @return 0 if wake/sleep synchronization succeeds, or a negative setup or I2C error. See
  * bus_error separately.
  */
-int monitor_sensor_recover(int *bus_error);
+int sensor_recover(int *bus_error);
 
 /**
  * @brief Install and start the hardware watchdog, running through sleep and pausing on debugger
@@ -163,7 +175,7 @@ int monitor_sensor_recover(int *bus_error);
  *
  * @return 0 on successful setup, or a negative device or watchdog-driver error.
  */
-int monitor_watchdog_init(void);
+int watchdog_init(void);
 
 /**
  * @brief Feed the configured watchdog from the main loop so other threads cannot hide a
@@ -171,7 +183,7 @@ int monitor_watchdog_init(void);
  *
  * @return 0 on success, or a negative error if setup failed or feeding fails.
  */
-int monitor_watchdog_feed(void);
+int watchdog_feed(void);
 
 /**
  * @brief Resume or suspend UART for USB state changes and discard partial commands at transitions.
@@ -181,7 +193,7 @@ int monitor_watchdog_feed(void);
  * @return 0 on successful transition or unchanged healthy state, or a negative UART
  * power-management error.
  */
-int monitor_diagnostics_usb(bool connected);
+int diagnostics_usb(bool connected);
 #define MONITOR_POWER_EVENT_USB 1U
 #define MONITOR_POWER_EVENT_CHARGER 2U
 #define MONITOR_POWER_EVENT_WARNING 4U
@@ -193,27 +205,27 @@ int monitor_diagnostics_usb(bool connected);
  * @return 0 if IRQ registration succeeds, or a negative error. Warning setup has its own output
  * status.
  */
-int monitor_power_interrupts_init(int *warning_error);
+int power_interrupts_init(int *warning_error);
 
 /**
  * @brief Atomically retrieve and clear accumulated power-event flags.
  *
  * @return Bitmask of MONITOR_POWER_EVENT_* flags received since the previous call.
  */
-uint32_t monitor_power_take_events(void);
+uint32_t power_take_events(void);
 
 /**
  * @brief Read the live power-loss-warning GPIO when warning setup succeeded.
  *
  * @return true only when warning setup succeeded and the GPIO is currently active.
  */
-bool monitor_power_warning_active(void);
+bool power_warning_active(void);
 
 /**
  * @brief Signal the main-loop semaphore from thread or interrupt context without losing a
  * pending wake-up.
  */
-void monitor_notify_event(void);
+void events_notify(void);
 
 /**
  * @brief Wait for an event or an absolute uptime deadline; return immediately if the deadline
@@ -221,7 +233,7 @@ void monitor_notify_event(void);
  *
  * @param deadline_ms Absolute Zephyr uptime deadline in milliseconds.
  */
-void monitor_wait_until(int64_t deadline_ms);
+void events_wait_until(int64_t deadline_ms);
 
 /**
  * @brief Wake STCC4, acquire CO2/temperature/humidity, and attempt sleep even after a
@@ -234,7 +246,7 @@ void monitor_wait_until(int64_t deadline_ms);
  * @return 0 on success; otherwise the measurement error, or the sleep error if measurement
  * succeeded.
  */
-int monitor_sensor_read(struct monitor_reading *reading,
+int sensor_read(struct monitor_reading *reading,
                         struct monitor_sensor_result *result);
 
 /**
@@ -243,7 +255,7 @@ int monitor_sensor_read(struct monitor_reading *reading,
  * @return 0 if the display is ready, -ENODEV if not ready, or -ENOTSUP while display support is
  * disabled.
  */
-int monitor_display_init(void);
+int epaper_init(void);
 
 /**
  * @brief Validate display inputs and reserve the future drawing/refresh interface.
@@ -253,7 +265,7 @@ int monitor_display_init(void);
  *
  * @return -EINVAL for null inputs, otherwise -ENOTSUP until display drawing is implemented.
  */
-int monitor_display_update(const struct monitor_reading *reading,
+int epaper_update(const struct monitor_reading *reading,
                            const struct battery_status *battery);
 
 /**
@@ -261,37 +273,38 @@ int monitor_display_update(const struct monitor_reading *reading,
  *
  * @return 0 on successful setup, or a negative device, charger, or LED-driver error.
  */
-int monitor_power_init(void);
+int power_init(void);
 
 /**
  * @brief Disable unused PMIC outputs and put unconnected GPIO3/4 into fixed low states.
  * @return 0 on success, or the first PMIC/device error; -ENOTSUP without peripherals.
  */
-int monitor_power_idle_init(void);
+int power_idle_init(void);
 
 /**
- * @brief Switch the future e-paper LSOUT2 supply, initially off; call from the main thread.
+ * @brief Switch the future epaper LSOUT2 supply, initially off; call from the main thread.
  * @param enabled true powers EINK_3V; false switches it off.
  * @return 0 on success, a driver error, or -ENOTSUP without peripherals.
  */
-int eink_power_set(bool enabled);
+int epaper_power_set(bool enabled);
 
 /**
  * @brief Disconnect unused MCU pins and enable internal pull-ups on Link 1/2.
  * @return 0 on success, or the first GPIO/device error.
  */
-int monitor_board_io_init(void);
+int board_io_init(void);
 
 /**
  * @brief Read USB, battery voltage, charger status, and rough charge percentage with explicit
  * validity flags.
  *
- * @param battery Output battery snapshot with per-field validity flags.
+ * @param battery Battery snapshot to refresh, including read error and cumulative failure count;
+ * policy fields are preserved. Initialize the struct to zero before its first use.
  *
  * @return 0 if all requested reads succeed, or a negative error; inspect validity flags for any
  * acquired fields.
  */
-int monitor_power_read(struct battery_status *battery);
+int power_read(struct battery_status *battery);
 
 /**
  * @brief Query USB power presence through the nPM1300, defaulting the output to false on failure.
@@ -300,7 +313,7 @@ int monitor_power_read(struct battery_status *battery);
  *
  * @return 0 if USB status was read, or a negative error; present remains false on failure.
  */
-int monitor_power_usb_present(bool *present);
+int power_usb_present(bool *present);
 
 /**
  * @brief Estimate uncalibrated charge percentage linearly from battery voltage, clamped to 0..100.
@@ -309,7 +322,7 @@ int monitor_power_usb_present(bool *present);
  *
  * @return Approximate percentage clamped to 0..100; not a calibrated fuel-gauge result.
  */
-uint8_t monitor_battery_rough_percent(int32_t voltage_mv);
+uint8_t power_battery_rough_percent(int32_t voltage_mv);
 
 /**
  * @brief Print current readings, sampling health, battery policy, wake events, and watchdog status.
@@ -317,17 +330,15 @@ uint8_t monitor_battery_rough_percent(int32_t voltage_mv);
  * @param reading Last valid sensor reading to report or display.
  * @param battery Latest battery and USB measurement snapshot.
  * @param status Current initialization results and diagnostic counters.
- * @param policy Current battery policy state.
  */
-void monitor_diagnostics_report(const struct monitor_reading *reading,
-    const struct battery_status *battery, const struct monitor_diagnostic_status *status,
-    const struct monitor_battery_policy *policy);
+void diagnostics_report(const struct monitor_reading *reading,
+    const struct battery_status *battery, const struct monitor_diagnostic_status *status);
 #define MONITOR_COMMAND_STATUS 1U
 #define MONITOR_COMMAND_SAMPLE 2U
 /**
  * @brief Capture reset flags, register UART reception, and initially suspend the UART.
  */
-void monitor_diagnostics_init(void);
+void diagnostics_init(void);
 
 /**
  * @brief Print the saved boot/reset information, configuration, and command help when USB
@@ -335,7 +346,7 @@ void monitor_diagnostics_init(void);
  *
  * @param status Current initialization results and diagnostic counters.
  */
-void monitor_diagnostics_startup(const struct monitor_diagnostic_status *status);
+void diagnostics_startup(const struct monitor_diagnostic_status *status);
 
 /**
  * @brief Process a bounded batch of UART input and discard malformed, overflowing, or
@@ -347,6 +358,6 @@ void monitor_diagnostics_startup(const struct monitor_diagnostic_status *status)
  *
  * @return Combined MONITOR_COMMAND_* action flags for the processed input batch.
  */
-uint32_t monitor_diagnostics_commands(bool usb_connected, int64_t last_sample_start);
+uint32_t diagnostics_commands(bool usb_connected, int64_t last_sample_start);
 
 #endif

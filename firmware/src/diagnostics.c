@@ -45,7 +45,7 @@ static void usb_print(const char *format, ...)
     bool connected;
     /* Failed PMIC reads suppress output; USB power need not be a computer. */
     if (!serial_active || !device_is_ready(serial) ||
-        monitor_power_usb_present(&connected) != 0 || !connected) {
+        power_usb_present(&connected) != 0 || !connected) {
         return;
     }
     va_list args;
@@ -79,14 +79,14 @@ static void uart_rx(const struct device *dev, void *unused)
         if (ring_buf_put(&rx_buffer, bytes, count) != (uint32_t)count) {
             atomic_set(&rx_overflow, 1);
         }
-        monitor_notify_event();
+        events_notify();
     }
 }
 
 /**
  * @brief Capture reset flags, register UART reception, and initially suspend the UART.
  */
-void monitor_diagnostics_init(void)
+void diagnostics_init(void)
 {
     reset_error = hwinfo_get_reset_cause(&reset_cause);
     if (reset_error == 0) {
@@ -95,7 +95,7 @@ void monitor_diagnostics_init(void)
     uart_error = -ENODEV;
     if (device_is_ready(serial)) {
         uart_error = uart_irq_callback_user_data_set(serial, uart_rx, NULL);
-        (void)monitor_diagnostics_usb(false);
+        (void)diagnostics_usb(false);
     }
 }
 
@@ -107,7 +107,7 @@ void monitor_diagnostics_init(void)
  * @return 0 on successful transition or unchanged healthy state, or a negative UART
  * power-management error.
  */
-int monitor_diagnostics_usb(bool connected)
+int diagnostics_usb(bool connected)
 {
     if (!device_is_ready(serial)) { return -ENODEV; }
     if (serial_active == connected) { return uart_power_error; }
@@ -137,7 +137,7 @@ int monitor_diagnostics_usb(bool connected)
  *
  * @param status Current initialization results and diagnostic counters.
  */
-void monitor_diagnostics_startup(const struct monitor_diagnostic_status *status)
+void diagnostics_startup(const struct monitor_diagnostic_status *status)
 {
     usb_print("\r\n[system] firmware=%s reset_flags=0x%08x reset_rc=%d uart_rc=%d\r\n",
               FIRMWARE_VERSION, reset_cause, reset_error, uart_error);
@@ -149,14 +149,15 @@ void monitor_diagnostics_startup(const struct monitor_diagnostic_status *status)
                   !!(reset_cause & RESET_LOW_POWER_WAKE), !!(reset_cause & RESET_POR),
                   !!(reset_cause & RESET_BROWNOUT));
     }
-    usb_print("[config] sample_interval_ms=%u report_interval_ms=5000 uart=115200_8N1 sensor_init_rc=%d status_rgb_init_rc=%d\r\n",
-              monitor_sampling_interval_ms(), status->sensor_init_error, status->status_rgb_init_error);
-    usb_print("[config] charger=4200mV_500mA ntc=none fuel_gauge=disabled display=deferred ble=deferred\r\n");
-    usb_print("[io] unused_mcu=disconnected links=pull_up init_rc=%d pmic_idle_rc=%d buck1=off ldsw1=off eink_supply=off\r\n",
+    usb_print("[config] sample_interval_ms=%u report_interval_ms=%u uart=115200_8N1 sensor_init_rc=%d status_rgb_init_rc=%d\r\n",
+              sampling_interval_ms(), DIAGNOSTICS_REPORT_INTERVAL_MS,
+              status->sensor_init_error, status->status_rgb_init_error);
+    usb_print("[config] charger=4200mV_500mA ntc=none fuel_gauge=disabled epaper=deferred ble=deferred\r\n");
+    usb_print("[io] unused_mcu=disconnected links=pull_up init_rc=%d pmic_idle_rc=%d buck1=off ldsw1=off epaper_supply=off\r\n",
               status->board_io_init_error, status->power_idle_init_error);
-    usb_print("[config] battery_warn_mV=%d critical_mV=%d recover_mV=%d check_ms=%u\r\n",
-              MONITOR_BATTERY_WARN_MV, MONITOR_BATTERY_CRITICAL_MV,
-              MONITOR_BATTERY_RECOVER_MV, MONITOR_BATTERY_CHECK_MS);
+    usb_print("[config] battery_low_mV=%d critical_mV=%d normal_mV=%d check_ms=%u\r\n",
+              BATTERY_LOW_MV, BATTERY_CRITICAL_MV,
+              BATTERY_NORMAL_MV, BATTERY_CHECK_INTERVAL_MS);
     usb_print("[watchdog] timeout_ms=%u init_rc=%d pause_in_sleep=0 pause_on_debug_halt=1\r\n",
               MONITOR_WATCHDOG_TIMEOUT_MS, status->watchdog_init_error);
     usb_print("[sleep] mode=system_on_low_power lfclk=external_32768Hz usb_wake=pmic_irq irq_rc=%d plw_rc=%d\r\n",
@@ -191,33 +192,31 @@ static const char *charger_state(const struct battery_status *battery)
  * @param reading Last valid sensor reading to report or display.
  * @param battery Latest battery and USB measurement snapshot.
  * @param status Current initialization results and diagnostic counters.
- * @param policy Current battery policy state.
  */
-void monitor_diagnostics_report(const struct monitor_reading *reading,
-    const struct battery_status *battery, const struct monitor_diagnostic_status *status,
-    const struct monitor_battery_policy *policy)
+void diagnostics_report(const struct monitor_reading *reading,
+    const struct battery_status *battery, const struct monitor_diagnostic_status *status)
 {
     int64_t now = k_uptime_get();
-    uint32_t interval = status->recovery_pending ? MONITOR_SAMPLE_MIN_MS : monitor_sampling_interval_ms();
+    uint32_t interval = status->recovery_pending ? MONITOR_SAMPLE_MIN_MS : sampling_interval_ms();
     int64_t next = status->last_sample_start < 0 ? 0 :
         MAX(0LL, (int64_t)interval - (now - status->last_sample_start));
-    usb_print("\r\n[diag] uptime_ms=%lld measurement_rc=%d sleep_rc=%d power_rc=%d\r\n",
+    usb_print("\r\n[diag] uptime_ms=%lld measurement_rc=%d sleep_rc=%d power_rc=%d power_init_rc=%d\r\n",
               (long long)now, status->sensor.measurement_error,
-              status->sensor.sleep_error, status->power_error);
+              status->sensor.sleep_error, battery->read_error, status->power_init_error);
     usb_print("[sampling] interval_ms=%u next_ms=%lld attempts=%u samples_ok=%u samples_failed=%u\r\n",
-              monitor_sampling_interval_ms(), (long long)next, status->attempts,
+              sampling_interval_ms(), (long long)next, status->attempts,
               status->samples_ok, status->samples_failed);
     usb_print("[health] consecutive_measurement_failures=%u sleep_failures=%u power_read_failures=%u\r\n",
-              status->consecutive_failures, status->sleep_failures, status->power_failures);
+              status->consecutive_failures, status->sleep_failures, battery->read_failures);
     usb_print("[recovery] pending=%d retries=%u/%u attempts=%u successes=%u exhausted=%u bus_rc=%d sync_rc=%d\r\n",
               status->recovery_pending, status->retries_used, MONITOR_SENSOR_MAX_RETRIES,
               status->recovery_attempts, status->recoveries_ok, status->recoveries_exhausted,
               status->recovery_bus_error, status->recovery_sync_error);
     usb_print("[policy] battery=%s paused=%d voltage_check_valid=%d critical_confirmations=%u critical_sleep_rc=%d\r\n",
-              policy->level == MONITOR_BATTERY_CRITICAL ? "critical" :
-              policy->level == MONITOR_BATTERY_LOW ? "low" : "normal",
-              policy->level == MONITOR_BATTERY_CRITICAL, policy->measurement_valid,
-              policy->critical_readings, status->critical_sleep_error);
+              battery->level == BATTERY_CRITICAL ? "critical" :
+              battery->level == BATTERY_LOW ? "low" : "normal",
+              battery->level == BATTERY_CRITICAL, battery->policy_voltage_valid,
+              battery->critical_readings, status->critical_sleep_error);
     usb_print("[watchdog] init_rc=%d feed_rc=%d timeout_ms=%u uart_pm_rc=%d\r\n",
               status->watchdog_init_error, status->watchdog_feed_error,
               MONITOR_WATCHDOG_TIMEOUT_MS, uart_power_error);
@@ -233,7 +232,7 @@ void monitor_diagnostics_report(const struct monitor_reading *reading,
         usb_print("[sensor] co2_ppm=%d temperature_mC=%d humidity_milli_pct=%d age_ms=%lld stale=%d\r\n",
                   reading->co2_ppm, reading->temperature_millic,
                   reading->humidity_millipercent, (long long)age,
-                  status->sensor.measurement_error != 0 || age >= monitor_sampling_interval_ms());
+                  status->sensor.measurement_error != 0 || age >= sampling_interval_ms());
     } else {
         usb_print("[sensor] no_valid_reading\r\n");
     }
@@ -272,7 +271,7 @@ void monitor_diagnostics_report(const struct monitor_reading *reading,
 static uint32_t execute_command(int64_t last_sample_start)
 {
     bool present = false;
-    if (monitor_power_usb_present(&present) != 0 || !present) {
+    if (power_usb_present(&present) != 0 || !present) {
         return 0;
     }
     char *command = command_line;
@@ -304,8 +303,8 @@ static uint32_t execute_command(int64_t last_sample_start)
             usb_print("[command] invalid interval; use integer seconds 5..600\r\n");
             return 0;
         }
-        int ret = monitor_sampling_set_interval_ms((uint32_t)seconds * 1000U);
-        usb_print("[command] interval_ms=%u rc=%d persistent=0\r\n", monitor_sampling_interval_ms(), ret);
+        int ret = sampling_set_interval_ms((uint32_t)seconds * 1000U);
+        usb_print("[command] interval_ms=%u rc=%d persistent=0\r\n", sampling_interval_ms(), ret);
         return MONITOR_COMMAND_STATUS;
     }
     usb_print("[command] unknown command; type help\r\n");
@@ -322,7 +321,7 @@ static uint32_t execute_command(int64_t last_sample_start)
  *
  * @return Combined MONITOR_COMMAND_* action flags for the processed input batch.
  */
-uint32_t monitor_diagnostics_commands(bool usb_connected, int64_t last_sample_start)
+uint32_t diagnostics_commands(bool usb_connected, int64_t last_sample_start)
 {
     uint32_t actions = 0;
     uint8_t byte;

@@ -55,7 +55,7 @@ includes waking and fetching channels but excludes the sleep command.
 Power-read failure totals count refresh attempts, not unique faults; a sample
 and a diagnostic report can both refresh power in the same loop.
 The sensor schedule uses RTC deadlines and semaphore wake-ups from UART/PMIC
-events, plus blocking conversion time. E-paper drivers and SPI are disabled
+events, plus blocking conversion time. epaper drivers and SPI are disabled
 for sensor/UART bring-up; the saved overlay is retained for later use.
 
 Illustrative output (values are examples, not hardware measurements):
@@ -151,6 +151,16 @@ model controls this policy. Critical state is a reduced-activity mode, not a
 hardware battery cutoff: MCU, PMIC and sensor supplies remain on, with USB interrupts
 and battery checks continuing. Battery protection must still be provided by the
 hardware/cell. D6 keeps built-in charger/error behaviour; D7 stays off.
+
+Battery state and thresholds use matching names: `BATTERY_NORMAL` /
+`BATTERY_NORMAL_MV` (3500 mV recovery), `BATTERY_LOW` / `BATTERY_LOW_MV`
+(3400 mV entry), and `BATTERY_CRITICAL` / `BATTERY_CRITICAL_MV` (3200 mV,
+two consecutive checks). Normal is a recovery threshold, so the 3400–3500 mV
+band retains the previous state instead of toggling between normal and low.
+One `battery_status` struct holds fresh PMIC readings plus the persistent level,
+critical-check count and validity of the last policy voltage check. `power_read()`
+preserves those policy fields while refreshing measurements. UART-only refreshes
+therefore cannot erase a latched low/critical state or advance confirmation.
 On USB insertion critical state is cleared before the UART report, so the current
 policy report can be normal even if sampling had paused while on battery.
 
@@ -222,15 +232,15 @@ their regulator nodes use `regulator-boot-off`, including after MCU-only resets.
 BUCK2 stays on at 3.0 V. LSIN2 remains connected to that rail; only its switched
 output is disabled. The unused outputs have active discharge disabled.
 
-For future display work, call `eink_power_set(true)` before using the
-panel and `eink_power_set(false)` after shutting it down. These calls
+For future display work, call `epaper_power_set(true)` before using the
+panel and `epaper_power_set(false)` after shutting it down. These calls
 are idempotent and return errors; use them from the main thread. LDO2 is already
 configured in load-switch mode, so no overlay change is needed to power the
 panel. Display GPIO/SPI initialization and prevention of back-power through
 signal pins must be handled when the display implementation is added.
 
 Startup UART `[io]` reports MCU pin setup and PMIC idle setup return codes;
-`buck1=off`, `ldsw1=off` and `eink_supply=off` describe the requested startup policy. A nonzero
+`buck1=off`, `ldsw1=off` and `epaper_supply=off` describe the requested startup policy. A nonzero
 setup return code means that policy was not confirmed. Check these codes,
 measure LSOUT2 voltage and idle current, and verify link levels on hardware.
 

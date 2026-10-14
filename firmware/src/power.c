@@ -18,10 +18,10 @@
 
 static atomic_t power_events;
 #if defined(CONFIG_REGULATOR_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(epaper_supply), okay)
-static const struct device *const eink_supply = DEVICE_DT_GET(DT_NODELABEL(epaper_supply));
+static const struct device *const epaper_supply = DEVICE_DT_GET(DT_NODELABEL(epaper_supply));
 static const struct device *const unused_buck = DEVICE_DT_GET(DT_NODELABEL(unused_buck1));
 static const struct device *const unused_ldsw = DEVICE_DT_GET(DT_NODELABEL(unused_ldsw1));
-static bool eink_supply_enabled;
+static bool epaper_supply_enabled;
 static bool idle_power_ready;
 #endif
 #if defined(CONFIG_MFD_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(pmic), okay)
@@ -51,7 +51,7 @@ static void on_pmic_event(const struct device *dev, struct gpio_callback *cb, ui
         events |= MONITOR_POWER_EVENT_CHARGER;
     }
     atomic_or(&power_events, events);
-    monitor_notify_event();
+    events_notify();
 }
 
 /**
@@ -69,7 +69,7 @@ static void on_warning(const struct device *dev, struct gpio_callback *cb, uint3
     ARG_UNUSED(pins);
     /* No I2C or UART transactions in this imminent-power-loss ISR. */
     atomic_or(&power_events, MONITOR_POWER_EVENT_WARNING);
-    monitor_notify_event();
+    events_notify();
 }
 
 /**
@@ -102,12 +102,12 @@ static int setup_power_warning(void)
  * @brief Keep unused supplies off and eliminate floating PMIC GPIO3/4 inputs.
  * @return 0 on success, or the first setup error; every shutdown operation is attempted.
  */
-int monitor_power_idle_init(void)
+int power_idle_init(void)
 {
 #if defined(CONFIG_REGULATOR_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(epaper_supply), okay)
     if (!device_is_ready(pmic) || !device_is_ready(pmic_gpio) ||
         !device_is_ready(unused_buck) || !device_is_ready(unused_ldsw) ||
-        !device_is_ready(eink_supply)) { return -ENODEV; }
+        !device_is_ready(epaper_supply)) { return -ENODEV; }
     int first_error = 0;
     for (gpio_pin_t pin = 3; pin <= 4; pin++) {
         /* Unconnected pins: fixed low, no pulls, no debounce or event-input mode. */
@@ -126,7 +126,7 @@ int monitor_power_idle_init(void)
     if (first_error == 0) { first_error = ret; }
     ret = mfd_npm13xx_reg_write(pmic, 0x08, 0x03, 1);
     if (first_error == 0) { first_error = ret; }
-    eink_supply_enabled = false;
+    epaper_supply_enabled = false;
     idle_power_ready = first_error == 0;
     return first_error;
 #else
@@ -135,17 +135,17 @@ int monitor_power_idle_init(void)
 }
 
 /**
- * @brief Enable or disable the e-paper load switch without accumulating regulator references.
+ * @brief Enable or disable the epaper load switch without accumulating regulator references.
  * @param enabled Requested EINK_3V supply state; repeated requests are harmless.
  * @return 0 on success, or a negative readiness/driver error.
  */
-int eink_power_set(bool enabled)
+int epaper_power_set(bool enabled)
 {
 #if defined(CONFIG_REGULATOR_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(epaper_supply), okay)
     if (!idle_power_ready) { return -ENODEV; }
-    if (enabled == eink_supply_enabled) { return 0; }
-    int ret = enabled ? regulator_enable(eink_supply) : regulator_disable(eink_supply);
-    if (ret == 0) { eink_supply_enabled = enabled; }
+    if (enabled == epaper_supply_enabled) { return 0; }
+    int ret = enabled ? regulator_enable(epaper_supply) : regulator_disable(epaper_supply);
+    if (ret == 0) { epaper_supply_enabled = enabled; }
     return ret;
 #else
     ARG_UNUSED(enabled);
@@ -161,7 +161,7 @@ int eink_power_set(bool enabled)
  * @return 0 if IRQ registration succeeds, or a negative error. Warning setup has its own output
  * status.
  */
-int monitor_power_interrupts_init(int *warning_error)
+int power_interrupts_init(int *warning_error)
 {
     if (warning_error == NULL) { return -EINVAL; }
     *warning_error = -ENOTSUP;
@@ -187,7 +187,7 @@ int monitor_power_interrupts_init(int *warning_error)
  *
  * @return Bitmask of MONITOR_POWER_EVENT_* flags received since the previous call.
  */
-uint32_t monitor_power_take_events(void)
+uint32_t power_take_events(void)
 {
     return (uint32_t)atomic_set(&power_events, 0);
 }
@@ -197,7 +197,7 @@ uint32_t monitor_power_take_events(void)
  *
  * @return true only when warning setup succeeded and the GPIO is currently active.
  */
-bool monitor_power_warning_active(void)
+bool power_warning_active(void)
 {
 #if defined(CONFIG_MFD_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(pmic), okay)
     return warning_ready && gpio_pin_get_dt(&warning_pin) > 0;
@@ -218,7 +218,7 @@ static int power_setup_error = -ENODEV;
  *
  * @return Approximate percentage clamped to 0..100; not a calibrated fuel-gauge result.
  */
-uint8_t monitor_battery_rough_percent(int32_t voltage_mv)
+uint8_t power_battery_rough_percent(int32_t voltage_mv)
 {
     /* Uncalibrated linear 3.3V..4.2V estimate, never used for charge control.
      * Load, temperature, ageing and charging affect the terminal voltage.
@@ -233,7 +233,7 @@ uint8_t monitor_battery_rough_percent(int32_t voltage_mv)
  *
  * @return 0 on successful setup, or a negative device, charger, or LED-driver error.
  */
-int monitor_power_init(void)
+int power_init(void)
 {
 #if defined(CONFIG_NPM13XX_CHARGER) && DT_NODE_HAS_STATUS(DT_NODELABEL(charger), okay)
     if (!device_is_ready(charger)) { return -ENODEV; }
@@ -263,7 +263,7 @@ int monitor_power_init(void)
  *
  * @return 0 if USB status was read, or a negative error; present remains false on failure.
  */
-int monitor_power_usb_present(bool *present)
+int power_usb_present(bool *present)
 {
     if (present == NULL) { return -EINVAL; }
     *present = false;
@@ -289,13 +289,9 @@ int monitor_power_usb_present(bool *present)
  * @return 0 if all requested reads succeed, or a negative error; inspect validity flags for any
  * acquired fields.
  */
-int monitor_power_read(struct battery_status *battery)
+static int read_measurements(struct battery_status *battery)
 {
-    if (battery == NULL) {
-        return -EINVAL;
-    }
-    *battery = (struct battery_status){0};
-    int ret = monitor_power_usb_present(&battery->usb_present);
+    int ret = power_usb_present(&battery->usb_present);
     battery->usb_valid = ret == 0;
     if (ret != 0) { return ret; }
 #if defined(CONFIG_NPM13XX_CHARGER) && DT_NODE_HAS_STATUS(DT_NODELABEL(charger), okay)
@@ -323,7 +319,7 @@ int monitor_power_read(struct battery_status *battery)
     if (ret != 0) { return ret; }
     battery->voltage_mv = value.val1 * 1000 + value.val2 / 1000;
     battery->voltage_valid = true;
-    battery->rough_percent = monitor_battery_rough_percent(battery->voltage_mv);
+    battery->rough_percent = power_battery_rough_percent(battery->voltage_mv);
     battery->rough_percent_valid = battery->voltage_mv >= 2500 && battery->voltage_mv <= 4450;
     ret = sensor_channel_get(charger,
         (enum sensor_channel)SENSOR_CHAN_NPM13XX_CHARGER_STATUS, &value);
@@ -339,4 +335,26 @@ int monitor_power_read(struct battery_status *battery)
 #else
     return -ENOTSUP;
 #endif
+}
+
+/**
+ * @brief Refresh PMIC measurements and record read errors without clearing persistent battery state.
+ * @param battery Battery measurements, policy state and cumulative read failures to update.
+ * @return 0 on success, -EINVAL for a null output, or the PMIC read error.
+ */
+int power_read(struct battery_status *battery)
+{
+    if (battery == NULL) { return -EINVAL; }
+    /* Clear fresh readings/validity, preserving policy checkpoints and lifetime
+     * read failures. A failed read never silently leaves an old voltage valid.
+     */
+    *battery = (struct battery_status){
+        .level = battery->level,
+        .critical_readings = battery->critical_readings,
+        .policy_voltage_valid = battery->policy_voltage_valid,
+        .read_failures = battery->read_failures,
+    };
+    battery->read_error = read_measurements(battery);
+    if (battery->read_error != 0) { battery->read_failures++; }
+    return battery->read_error;
 }

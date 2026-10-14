@@ -13,7 +13,7 @@
  * @brief Disable unused pin buffers, outputs, pulls and sensing, then enable link input pull-ups.
  * @return 0 on success, or the first GPIO configuration error; all pins are attempted.
  */
-int monitor_board_io_init(void)
+int board_io_init(void)
 {
     const struct device *const port = DEVICE_DT_GET(DT_NODELABEL(gpio0));
     const gpio_pin_t unused[] = {2, 9, 10, 23, 24, 25, 28, 29};

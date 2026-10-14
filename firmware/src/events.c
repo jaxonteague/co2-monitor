@@ -15,7 +15,7 @@ K_SEM_DEFINE(monitor_events, 0, 1);
  * @brief Signal the main-loop semaphore from thread or interrupt context without losing a
  * pending wake-up.
  */
-void monitor_notify_event(void)
+void events_notify(void)
 {
     k_sem_give(&monitor_events);
 }
@@ -26,7 +26,7 @@ void monitor_notify_event(void)
  *
  * @param deadline_ms Absolute Zephyr uptime deadline in milliseconds.
  */
-void monitor_wait_until(int64_t deadline_ms)
+void events_wait_until(int64_t deadline_ms)
 {
     int64_t delay = deadline_ms - k_uptime_get();
     if (delay > 0) {

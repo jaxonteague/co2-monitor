@@ -9,42 +9,40 @@
 /**
  * @brief Update voltage warning and critical state with confirmation and recovery hysteresis.
  *
- * @param policy Battery policy state to update; must not be null.
- * @param battery Latest battery and USB measurement snapshot.
+ * @param battery Fresh measurements and persistent policy state to update; must not be null.
  */
-void monitor_battery_policy_update(struct monitor_battery_policy *policy,
-                                   const struct battery_status *battery)
+void battery_policy_update(struct battery_status *battery)
 {
     /* Only fresh measurements advance the critical confirmation count. */
-    policy->measurement_valid = battery->voltage_valid && battery->usb_valid &&
+    battery->policy_voltage_valid = battery->voltage_valid && battery->usb_valid &&
         battery->voltage_mv > 0 && battery->voltage_mv <= 4450;
     if (battery->usb_valid && battery->usb_present) {
-        policy->level = MONITOR_BATTERY_NORMAL;
-        policy->critical_readings = 0;
+        battery->level = BATTERY_NORMAL;
+        battery->critical_readings = 0;
         return;
     }
-    if (!policy->measurement_valid) {
-        policy->critical_readings = 0;
+    if (!battery->policy_voltage_valid) {
+        battery->critical_readings = 0;
         return; /* A failed read never clears an existing critical state. */
     }
-    if (battery->voltage_mv >= MONITOR_BATTERY_RECOVER_MV) {
-        policy->level = MONITOR_BATTERY_NORMAL;
-        policy->critical_readings = 0;
+    if (battery->voltage_mv >= BATTERY_NORMAL_MV) {
+        battery->level = BATTERY_NORMAL;
+        battery->critical_readings = 0;
         return;
     }
-    if (policy->level == MONITOR_BATTERY_CRITICAL) {
+    if (battery->level == BATTERY_CRITICAL) {
         return;
     }
-    if (battery->voltage_mv <= MONITOR_BATTERY_CRITICAL_MV) {
-        if (++policy->critical_readings >= 2) {
-            policy->level = MONITOR_BATTERY_CRITICAL;
+    if (battery->voltage_mv <= BATTERY_CRITICAL_MV) {
+        if (++battery->critical_readings >= 2) {
+            battery->level = BATTERY_CRITICAL;
         } else {
-            policy->level = MONITOR_BATTERY_LOW;
+            battery->level = BATTERY_LOW;
         }
     } else {
-        policy->critical_readings = 0;
-        if (battery->voltage_mv <= MONITOR_BATTERY_WARN_MV) {
-            policy->level = MONITOR_BATTERY_LOW;
+        battery->critical_readings = 0;
+        if (battery->voltage_mv <= BATTERY_LOW_MV) {
+            battery->level = BATTERY_LOW;
         }
         /* LOW stays latched until recovery voltage, preventing chatter. */
     }

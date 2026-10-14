@@ -65,7 +65,7 @@ static int32_t to_milliunits(const struct sensor_value *value)
  *
  * @return 0 on successful sleep setup, or a negative readiness, I2C, or unsupported error.
  */
-int monitor_sensor_init(void)
+int sensor_init(void)
 {
 #if defined(CONFIG_STCC4) && DT_NODE_HAS_STATUS(DT_NODELABEL(co2_sensor), okay)
     if (!device_is_ready(sensor) || !i2c_is_ready_dt(&sensor_bus)) {
@@ -92,7 +92,7 @@ int monitor_sensor_init(void)
  * @return 0 on success; otherwise the measurement error, or the sleep error if measurement
  * succeeded.
  */
-int monitor_sensor_read(struct monitor_reading *reading,
+int sensor_read(struct monitor_reading *reading,
                         struct monitor_sensor_result *result)
 {
     if (reading == NULL || result == NULL) {
@@ -163,7 +163,7 @@ sleep:
  * @return 0 if wake/sleep synchronization succeeds, or a negative setup or I2C error. See
  * bus_error separately.
  */
-int monitor_sensor_recover(int *bus_error)
+int sensor_recover(int *bus_error)
 {
     if (bus_error == NULL) { return -EINVAL; }
     *bus_error = -ENOTSUP;

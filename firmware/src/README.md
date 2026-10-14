@@ -3,18 +3,20 @@
 - `main.c`: initializes modules and runs the sampling loop.
 - `monitor.h`: shared readings with explicit validity flags and module APIs.
 - `sensors.c`: native STCC4 readout, including temperature/humidity from SHT41.
-- `display.c`: display readiness check and placeholder for screen layout/refresh.
-- `power.c`: PMIC USB detection, battery voltage, rough percentage and charger status.
+- `epaper.c`: display readiness check and placeholder for screen layout/refresh.
+- `power.c`: PMIC USB detection, battery voltage, rough percentage, charger status
+  and battery-read error/failure bookkeeping.
 - `diagnostics.c`: USB-gated UART reports, reset/configuration summary, decoded
   charger status/faults and interrupt-buffered commands.
-- `sampling.c`: runtime-adjustable five-minute sensor sampling interval.
+- `sampling.c`: runtime-adjustable five-minute sensor sampling interval, measurement
+  attempts, last-good readings and bounded recovery bookkeeping.
 - `battery_policy.c`: voltage warning, confirmed critical pause and recovery hysteresis.
 - `watchdog.c`: 10.5-minute hardware watchdog, fed only from the main loop.
 - `events.c`: semaphore wake-up for PMIC and UART events or RTC deadlines.
 - `board_io.c`: disconnects unused MCU GPIOs and enables Link 1/2 pull-ups.
 - `status_rgb.c`: unused D7 RGB control template. Startup sets red P0.05, green P0.04,
   and blue P0.03 inactive. Q4/Q3/Q2 make these active-high signals despite the
-  LED's common anode. Future code can call `monitor_status_rgb_set(red, green, blue)`
+  LED's common anode. Future code can call `status_rgb_set(red, green, blue)`
   with boolean channels (all false turns it off); check the returned error.
   No blinking, PWM, automatic status policy, or BLE integration is enabled.
 

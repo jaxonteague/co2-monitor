@@ -9,11 +9,9 @@
 #include <errno.h>
 #include <zephyr/drivers/gpio.h>
 
-static const struct gpio_dt_spec channels[] = {
-    GPIO_DT_SPEC_GET(DT_NODELABEL(status_rgb_red), gpios),
-    GPIO_DT_SPEC_GET(DT_NODELABEL(status_rgb_green), gpios),
-    GPIO_DT_SPEC_GET(DT_NODELABEL(status_rgb_blue), gpios),
-};
+static const struct gpio_dt_spec red_led = GPIO_DT_SPEC_GET(DT_NODELABEL(status_rgb_red), gpios);
+static const struct gpio_dt_spec green_led = GPIO_DT_SPEC_GET(DT_NODELABEL(status_rgb_green), gpios);
+static const struct gpio_dt_spec blue_led = GPIO_DT_SPEC_GET(DT_NODELABEL(status_rgb_blue), gpios);
 static bool initialized;
 
 /**
@@ -21,20 +19,17 @@ static bool initialized;
  *
  * @return 0 after all channels are configured off, or a negative GPIO/readiness error.
  */
-int monitor_status_rgb_init(void)
+int status_rgb_init(void)
 {
     initialized = false;
-    for (size_t i = 0; i < ARRAY_SIZE(channels); ++i) {
-        if (!gpio_is_ready_dt(&channels[i])) {
-            return -ENODEV;
-        }
-        int ret = gpio_pin_configure_dt(&channels[i], GPIO_OUTPUT_INACTIVE);
-        if (ret != 0) {
-            return ret;
-        }
-    }
-    initialized = true;
-    return 0;
+    if (!gpio_is_ready_dt(&red_led) || !gpio_is_ready_dt(&green_led) ||
+        !gpio_is_ready_dt(&blue_led)) { return -ENODEV; }
+
+    int ret = gpio_pin_configure_dt(&red_led, GPIO_OUTPUT_INACTIVE);
+    if (ret == 0) { ret = gpio_pin_configure_dt(&green_led, GPIO_OUTPUT_INACTIVE); }
+    if (ret == 0) { ret = gpio_pin_configure_dt(&blue_led, GPIO_OUTPUT_INACTIVE); }
+    initialized = ret == 0;
+    return ret;
 }
 
 /**
@@ -47,17 +42,13 @@ int monitor_status_rgb_init(void)
  * @return 0 on success, or a negative error; earlier channels may already be changed if a later
  * write fails.
  */
-int monitor_status_rgb_set(bool red, bool green, bool blue)
+int status_rgb_set(bool red, bool green, bool blue)
 {
-    if (!initialized) {
-        return -ENODEV;
-    }
-    const bool enabled[] = {red, green, blue};
-    for (size_t i = 0; i < ARRAY_SIZE(channels); ++i) {
-        int ret = gpio_pin_set_dt(&channels[i], enabled[i]);
-        if (ret != 0) {
-            return ret;
-        }
-    }
-    return 0;
+    if (!initialized) { return -ENODEV; }
+
+    int ret = gpio_pin_set_dt(&red_led, red);
+    if (ret != 0) { return ret; }
+    ret = gpio_pin_set_dt(&green_led, green);
+    if (ret != 0) { return ret; }
+    return gpio_pin_set_dt(&blue_led, blue);
 }
