@@ -1,6 +1,8 @@
 # Application structure
 
-- `main.c`: initializes modules and runs the sampling loop.
+- `main.c`: starts the application and alternates processing with event-driven sleep.
+- `app.c` / `app.h`: application coordinator, with separate functions for power
+  warnings, USB changes, battery checks, due samples, UART reports and sleep deadlines.
 - `monitor.h`: shared readings with explicit validity flags and module APIs.
 - `sensors.c`: native STCC4 readout, including temperature/humidity from SHT41.
 - `epaper.c`: display readiness check and placeholder for screen layout/refresh.

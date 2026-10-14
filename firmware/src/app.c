@@ -1,0 +1,187 @@
+/**
+ * @file app.c
+ * @brief Coordinate power events, battery checks, sampling, UART reports and sleep deadlines.
+ */
+
+#include "app.h"
+#include "monitor.h"
+#include <zephyr/kernel.h>
+
+/* Application-owned runtime state and deadlines; accessed only by the main thread. */
+struct app_state {
+    struct monitor_reading reading;
+    struct battery_status battery;
+    struct monitor_diagnostic_status status;
+    int64_t next_report;
+    int64_t next_usb_check;
+    int64_t next_battery_check;
+    bool connected;
+    bool warning_was_active;
+};
+static struct app_state app;
+
+/** @brief Reset application state and initialize modules in dependency order. */
+void app_init(void)
+{
+    app = (struct app_state){.status = {.last_sample_start = -1}};
+    app.status.watchdog_init_error = watchdog_init();
+    app.status.board_io_init_error = board_io_init();
+    diagnostics_init();
+    app.status.status_rgb_init_error = status_rgb_init();
+    app.status.sensor_init_error = sensor_init();
+    app.status.power_idle_init_error = power_idle_init();
+    app.status.power_init_error = power_init();
+    app.status.power_irq_error = power_interrupts_init(&app.status.power_warning_error);
+}
+
+/**
+ * @brief Suspend normal work during power loss and reschedule checks after recovery.
+ * @return true if the warning is active and normal work must be skipped.
+ */
+static bool handle_power_warning(void)
+{
+    app.status.power_warning_active = power_warning_active();
+    if (app.status.power_warning_active) {
+        if (!app.warning_was_active) { app.status.power_warning_events++; }
+        app.warning_was_active = true;
+        app.battery.level = BATTERY_CRITICAL;
+        app.status.recovery_pending = false;
+        app.connected = false;
+        (void)diagnostics_usb(false);
+        /* POF is imminent: avoid new I2C, sampling and UART work. The
+         * hardware may cut VSYS before the main thread can react. */
+        return true;
+    }
+    if (app.warning_was_active) {
+        app.warning_was_active = false;
+        app.next_usb_check = 0;
+        app.next_battery_check = 0;
+        app.status.last_sample_start = -1;
+    }
+    return false;
+}
+
+/**
+ * @brief Update USB presence on PMIC events or fallback polling and handle insertion.
+ * @param now Uptime captured at the start of this iteration.
+ * @param power_events Pending PMIC event flags.
+ * @return true if USB was newly detected this iteration.
+ */
+static bool update_usb(int64_t now, uint32_t power_events)
+{
+    bool inserted = false;
+    if (now >= app.next_usb_check ||
+        (power_events & (MONITOR_POWER_EVENT_USB | MONITOR_POWER_EVENT_CHARGER))) {
+        bool present = false;
+        int usb_error = power_usb_present(&present);
+        inserted = !app.connected && usb_error == 0 && present;
+        app.connected = usb_error == 0 && present;
+        (void)diagnostics_usb(app.connected);
+        /* Poll only as degraded fallback if IRQ setup/status access fails. */
+        app.next_usb_check = (app.status.power_irq_error != 0 || usb_error != 0) ?
+            k_uptime_get() + POWER_USB_FALLBACK_POLL_INTERVAL_MS : INT64_MAX;
+        if (app.connected) {
+            if (app.battery.level == BATTERY_CRITICAL) { app.status.last_sample_start = -1; }
+            app.battery.level = BATTERY_NORMAL;
+            app.battery.critical_readings = 0;
+        }
+        if (inserted) {
+            app.next_battery_check = now;
+            diagnostics_startup(&app.status);
+        }
+    }
+    return inserted;
+}
+
+/**
+ * @brief Perform due battery checks and handle low/critical state transitions.
+ * @param now Uptime captured at the start of this iteration.
+ */
+static void check_battery(int64_t now)
+{
+    if (now >= app.next_battery_check) {
+        (void)power_read(&app.battery);
+        enum battery_level previous = app.battery.level;
+        battery_policy_update(&app.battery);
+        uint32_t check_interval = app.battery.level == BATTERY_NORMAL && !app.connected ?
+            sampling_interval_ms() : BATTERY_CHECK_INTERVAL_MS;
+        app.next_battery_check = k_uptime_get() + check_interval;
+        if (app.battery.level == BATTERY_CRITICAL && previous != app.battery.level) {
+            app.status.critical_sleep_error = sensor_init();
+            app.status.recovery_pending = false;
+        }
+        if (previous == BATTERY_CRITICAL && app.battery.level != previous) {
+            app.status.last_sample_start = -1;
+        }
+    }
+}
+
+/**
+ * @brief Run due scheduled, manual or recovery sampling unless battery policy pauses it.
+ * @param commands UART command action flags from this iteration.
+ */
+static void sample_if_due(uint32_t commands)
+{
+    bool forced = (commands & MONITOR_COMMAND_SAMPLE) != 0;
+    int64_t now = k_uptime_get();
+    bool retry_due = app.status.recovery_pending &&
+                     now - app.status.last_sample_start >= MONITOR_SAMPLE_MIN_MS;
+    bool sample_due = app.status.last_sample_start < 0 || forced ||
+                      now - app.status.last_sample_start >= sampling_interval_ms();
+    if (app.battery.level != BATTERY_CRITICAL && (retry_due || sample_due)) {
+        sampling_take(&app.reading, &app.status, retry_due);
+    }
+}
+
+/**
+ * @brief Refresh power measurements and report when UART deadlines or activity require it.
+ * @param inserted true if USB was newly detected this iteration.
+ * @param commands UART command action flags from this iteration.
+ * @param power_events Pending PMIC event flags from this iteration.
+ */
+static void report_if_due(bool inserted, uint32_t commands, uint32_t power_events)
+{
+    int64_t now = k_uptime_get();
+    if (app.connected && (inserted || commands != 0 || power_events != 0 || now >= app.next_report)) {
+        (void)power_read(&app.battery);
+        diagnostics_report(&app.reading, &app.battery, &app.status);
+        app.next_report = k_uptime_get() + DIAGNOSTICS_REPORT_INTERVAL_MS;
+    }
+}
+
+/** @brief Process one iteration in power, battery, sampling and reporting order. */
+void app_process(void)
+{
+    int64_t now = k_uptime_get();
+    uint32_t power_events = power_take_events();
+    if (power_events != 0) { app.status.power_events++; }
+    if (handle_power_warning()) { return; }
+
+    bool inserted = update_usb(now, power_events);
+    check_battery(now);
+    uint32_t commands = diagnostics_commands(app.connected, app.status.last_sample_start);
+    sample_if_due(commands);
+    report_if_due(inserted, commands, power_events);
+}
+
+/** @brief Feed the watchdog and wait for the next deadline or external event. */
+void app_wait(void)
+{
+    /* During imminent power loss, avoid I2C, sampling and UART work. */
+    if (app.status.power_warning_active) {
+        app.status.watchdog_feed_error = watchdog_feed();
+        events_wait_until(k_uptime_get() + MONITOR_SAMPLE_MAX_MS);
+        return;
+    }
+    app.status.watchdog_feed_error = watchdog_feed();
+    /* No polling tick: the RTC wakes us at the next deadline. PMIC and
+     * UART callbacks release the semaphore immediately between deadlines. */
+    int64_t deadline = MIN(app.next_battery_check, app.next_usb_check);
+    if (app.battery.level != BATTERY_CRITICAL) {
+        uint32_t interval = app.status.recovery_pending ? MONITOR_SAMPLE_MIN_MS :
+                            sampling_interval_ms();
+        deadline = MIN(deadline, app.status.last_sample_start + interval);
+    }
+    if (app.connected) { deadline = MIN(deadline, app.next_report); }
+    events_wait_until(deadline);
+}

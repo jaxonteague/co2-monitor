@@ -3,6 +3,7 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(co2_monitor)
 target_sources(app PRIVATE
     src/main.c
+    src/app.c
     src/sensors.c
     src/epaper.c
     src/power.c
