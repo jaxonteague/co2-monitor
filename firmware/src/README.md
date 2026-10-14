@@ -15,8 +15,11 @@
 - `battery_policy.c`: voltage warning, confirmed critical pause and recovery hysteresis.
 - `watchdog.c`: 10.5-minute hardware watchdog, fed only from the main loop.
 - `events.c`: semaphore wake-up for PMIC and UART events or RTC deadlines.
-- `board_io.c`: disconnects unused MCU GPIOs and enables Link 1/2 pull-ups.
-- `status_rgb.c`: unused D7 RGB control template. Startup sets red P0.05, green P0.04,
+- `board_io.c`: disconnects unused MCU GPIOs, reads Link 1/2 once at boot and
+  disconnects them afterwards. Also contains dormant user-button and debug test
+  point templates, plus D7 RGB control. The button uses its external pull-up;
+  button and test point remain disconnected until explicitly enabled.
+  Startup sets red P0.05, green P0.04,
   and blue P0.03 inactive. Future code can call `status_rgb_set(red, green, blue)`
   with boolean channels (all false turns it off); check the returned error.
   No blinking, PWM, automatic status policy, or BLE integration is enabled.

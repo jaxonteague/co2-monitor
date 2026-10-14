@@ -302,6 +302,43 @@ int board_io_init(void);
 uint32_t board_io_links(void);
 
 /**
+ * @brief Enable P0.22 as an active-low input using only the external PCB pull-up.
+ * @return 0 on success, or a negative GPIO error.
+ */
+int user_button_init(void);
+
+/**
+ * @brief Read the raw button state; debounce must be added before assigning actions.
+ * @return 1 when pressed, 0 when released, or a negative error if disabled/read failed.
+ */
+int user_button_read(void);
+
+/**
+ * @brief Disconnect the input buffer and disable pulls and sensing until enabled again.
+ * @return 0 on success, or a negative GPIO error.
+ */
+int user_button_disable(void);
+
+/**
+ * @brief Enable TP3/P0.20 as an initially LOW output for scope or logic-analyser use.
+ * @return 0 on success, or a negative GPIO error.
+ */
+int debug_testpoint_init(void);
+
+/**
+ * @brief Drive TP3 after enabling the output; no automatic pulses are generated.
+ * @param high true drives HIGH, false drives LOW.
+ * @return 0 on success, or a negative GPIO/readiness error.
+ */
+int debug_testpoint_set(bool high);
+
+/**
+ * @brief Release TP3 to a disconnected, high-impedance state.
+ * @return 0 on success, or a negative GPIO error.
+ */
+int debug_testpoint_disable(void);
+
+/**
  * @brief Read USB, battery voltage, charger status, and rough charge percentage with explicit
  * validity flags.
  *

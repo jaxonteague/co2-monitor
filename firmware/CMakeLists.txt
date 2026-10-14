@@ -10,7 +10,6 @@ target_sources(app PRIVATE
     src/power.c
     src/diagnostics.c
     src/sampling.c
-    src/status_rgb.c
     src/watchdog.c
     src/battery_policy.c
     src/events.c

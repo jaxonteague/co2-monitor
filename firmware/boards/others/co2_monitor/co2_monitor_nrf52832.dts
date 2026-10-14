@@ -20,6 +20,10 @@
         /* JP3/JP4 short to ground: open links read inactive (high). */
         link1-gpios = <&gpio0 27 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
         link2-gpios = <&gpio0 26 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+        /* User button shorts to ground; the PCB provides its pull-up. */
+        user-button-gpios = <&gpio0 22 GPIO_ACTIVE_LOW>;
+        /* TP3 is an uncommitted debug GPIO, separate from SWD/SWO. */
+        debug-testpoint-gpios = <&gpio0 20 GPIO_ACTIVE_HIGH>;
     };
     status_rgb: status-rgb {
         compatible = "gpio-leds";

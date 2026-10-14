@@ -26,6 +26,14 @@ The application `app.overlay` supplies 4.20 V / 240 mA / 10% termination,
 USB startup current and STCC4 single-shot mode. Epaper remains disabled;
 EEPROM support is deferred. MCU unused-pin setup stays in `board_io.c`.
 
+The user button (S1/P0.22) and debug test point (TP3/P0.20) are disconnected
+at boot. Optional templates in `board_io.c`, declared in `monitor.h`,
+provide init/read-or-set/disable functions, but the application does not call
+them yet. The button uses its external PCB pull-up, with no internal pull-up;
+its raw read returns 1 when pressed. Future button actions require debounce
+and an explicit wake policy. The debug output starts LOW when enabled and
+can be used for scope/logic-analyser timing markers; it is separate from SWO.
+
 J-Link is the default flash/debug runner, targeting `nRF52832_xxAA` over SWD
 at 1000 kHz. Power and VTref must come from the target board. The board's
 SWDIO/SWO connector wiring must be repaired as documented in the main firmware
