@@ -1,3 +1,9 @@
+/**
+ * @file main.c
+ * @brief Initialize firmware modules and coordinate sampling, recovery, battery policy,
+ * diagnostics, and sleep deadlines.
+ */
+
 #include <errno.h>
 #include <zephyr/kernel.h>
 #include "monitor.h"
@@ -5,6 +11,12 @@
 #define DIAGNOSTIC_INTERVAL_MS 5000
 #define USB_POLL_INTERVAL_MS 1000
 
+/**
+ * @brief Refresh battery and charger measurements and count failed power reads.
+ *
+ * @param battery Output battery snapshot with per-field validity flags.
+ * @param status Diagnostic state and counters to update.
+ */
 static void refresh_power(struct battery_status *battery,
                           struct monitor_diagnostic_status *status)
 {
@@ -12,6 +24,14 @@ static void refresh_power(struct battery_status *battery,
     if (status->power_error != 0) { status->power_failures++; }
 }
 
+/**
+ * @brief Perform a scheduled or recovery measurement and update reading validity and recovery
+ * counters.
+ *
+ * @param reading Last-good reading, replaced only when the measurement succeeds.
+ * @param status Diagnostic state and counters to update.
+ * @param retry true prepares sensor recovery before measurement; false starts a new sampling cycle.
+ */
 static void take_sample(struct monitor_reading *reading,
                         struct monitor_diagnostic_status *status, bool retry)
 {
@@ -48,6 +68,11 @@ static void take_sample(struct monitor_reading *reading,
     if (retry && !failed) { status->recoveries_ok++; }
 }
 
+/**
+ * @brief Initialize modules and run the event-driven monitoring loop.
+ *
+ * @return Does not return during normal operation.
+ */
 int main(void)
 {
     struct monitor_reading reading = {0};
@@ -55,9 +80,11 @@ int main(void)
     struct monitor_battery_policy policy = {0};
     struct monitor_diagnostic_status status = {.last_sample_start = -1};
     status.watchdog_init_error = monitor_watchdog_init();
+    status.board_io_init_error = monitor_board_io_init();
     monitor_diagnostics_init();
-    status.rgb_init_error = monitor_rgb_init();
+    status.status_rgb_init_error = monitor_status_rgb_init();
     status.sensor_init_error = monitor_sensor_init();
+    status.power_idle_init_error = monitor_power_idle_init();
     status.power_error = monitor_power_init();
     status.power_irq_error = monitor_power_interrupts_init(&status.power_warning_error);
     int64_t next_report = 0;

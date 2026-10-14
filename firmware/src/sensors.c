@@ -1,3 +1,9 @@
+/**
+ * @file sensors.c
+ * @brief Acquire STCC4 CO2 and attached SHT41 readings, manage sensor sleep, and perform bounded
+ * recovery preparation.
+ */
+
 #include "monitor.h"
 
 #include <errno.h>
@@ -14,6 +20,11 @@ K_MUTEX_DEFINE(sensor_lock);
 BUILD_ASSERT(DT_PROP(DT_NODELABEL(co2_sensor), measurement_mode) == 1,
              "Sleep sequencing requires STCC4 single-shot mode");
 
+/**
+ * @brief Send the STCC4 sleep command and allow its specified settling time.
+ *
+ * @return 0 on successful command transmission, or a negative I2C error.
+ */
 static int enter_sleep(void)
 {
     /* Datasheet section 3.4.7. Sleep retains compensation and ASC state. */
@@ -23,6 +34,9 @@ static int enter_sleep(void)
     return ret;
 }
 
+/**
+ * @brief Wake STCC4 and wait for command readiness; its expected wake NACK is ignored.
+ */
 static void wake_sensor(void)
 {
     const uint8_t wake = 0x00;
@@ -33,12 +47,24 @@ static void wake_sensor(void)
     k_msleep(5);
 }
 
+/**
+ * @brief Convert a Zephyr sensor value to signed milliunits.
+ *
+ * @param value Zephyr sensor value to convert.
+ *
+ * @return Signed value scaled by 1000, truncating sub-milliunit precision.
+ */
 static int32_t to_milliunits(const struct sensor_value *value)
 {
     return value->val1 * 1000 + value->val2 / 1000;
 }
 #endif
 
+/**
+ * @brief Check STCC4 readiness and place it in sleep mode without resetting calibration.
+ *
+ * @return 0 on successful sleep setup, or a negative readiness, I2C, or unsupported error.
+ */
 int monitor_sensor_init(void)
 {
 #if defined(CONFIG_STCC4) && DT_NODE_HAS_STATUS(DT_NODELABEL(co2_sensor), okay)
@@ -55,6 +81,17 @@ int monitor_sensor_init(void)
 #endif
 }
 
+/**
+ * @brief Wake STCC4, acquire CO2/temperature/humidity, and attempt sleep even after a
+ * measurement failure.
+ *
+ * @param reading Output candidate sensor reading, cleared before acquisition; must not be null.
+ * @param result Output for measurement timing and separate measurement/sleep errors; must not be
+ * null.
+ *
+ * @return 0 on success; otherwise the measurement error, or the sleep error if measurement
+ * succeeded.
+ */
 int monitor_sensor_read(struct monitor_reading *reading,
                         struct monitor_sensor_result *result)
 {
@@ -117,6 +154,15 @@ sleep:
 #endif
 }
 
+/**
+ * @brief Attempt I2C bus recovery and re-synchronize STCC4 wake/sleep without a shared-bus reset.
+ *
+ * @param bus_error Output for the I2C bus-recovery result, independent of wake/sleep
+ * synchronization.
+ *
+ * @return 0 if wake/sleep synchronization succeeds, or a negative setup or I2C error. See
+ * bus_error separately.
+ */
 int monitor_sensor_recover(int *bus_error)
 {
     if (bus_error == NULL) { return -EINVAL; }

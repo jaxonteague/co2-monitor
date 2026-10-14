@@ -1,5 +1,17 @@
+/**
+ * @file battery_policy.c
+ * @brief Apply low-battery warning, critical confirmation, and recovery hysteresis to fresh
+ * power measurements.
+ */
+
 #include "monitor.h"
 
+/**
+ * @brief Update voltage warning and critical state with confirmation and recovery hysteresis.
+ *
+ * @param policy Battery policy state to update; must not be null.
+ * @param battery Latest battery and USB measurement snapshot.
+ */
 void monitor_battery_policy_update(struct monitor_battery_policy *policy,
                                    const struct battery_status *battery)
 {

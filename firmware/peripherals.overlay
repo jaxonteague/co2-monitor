@@ -1,6 +1,7 @@
 #include <zephyr/dt-bindings/gpio/gpio.h>
 #include <zephyr/dt-bindings/pinctrl/nrf-pinctrl.h>
 #include <zephyr/dt-bindings/sensor/stcc4.h>
+#include <zephyr/dt-bindings/regulator/npm13xx.h>
 
 / {
     monitor_signals: zephyr,user {
@@ -87,12 +88,26 @@
         };
         regulators {
             compatible = "nordic,npm1300-regulator";
+            unused_buck1: BUCK1 {
+                regulator-boot-off;
+            };
             /* Schematic VOUT2 supplies the MCU 3V rail. */
             BUCK2 {
                 regulator-init-microvolt = <3000000>;
                 regulator-min-microvolt = <3000000>;
                 regulator-max-microvolt = <3000000>;
                 regulator-always-on;
+            };
+            unused_ldsw1: LDO1 {
+                /* LSIN1/LSOUT1 are unused and tied to ground. */
+                regulator-initial-mode = <NPM13XX_LDSW_MODE_LDSW>;
+                regulator-boot-off;
+            };
+            epaper_supply: LDO2 {
+                /* LSIN2 is supplied by BUCK2; switch EINK_3V only. */
+                regulator-initial-mode = <NPM13XX_LDSW_MODE_LDSW>;
+                regulator-boot-off;
+                /* Leave active discharge disabled to avoid sinking backfeed. */
             };
         };
     };

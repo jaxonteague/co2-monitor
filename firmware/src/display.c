@@ -1,8 +1,19 @@
+/**
+ * @file display.c
+ * @brief Reserve the display interface and readiness check for deferred e-paper implementation.
+ */
+
 #include "monitor.h"
 
 #include <errno.h>
 #include <zephyr/device.h>
 
+/**
+ * @brief Check display readiness if the deferred display driver is enabled.
+ *
+ * @return 0 if the display is ready, -ENODEV if not ready, or -ENOTSUP while display support is
+ * disabled.
+ */
 int monitor_display_init(void)
 {
 #if defined(CONFIG_DISPLAY) && DT_NODE_HAS_STATUS(DT_NODELABEL(epaper), okay)
@@ -13,6 +24,14 @@ int monitor_display_init(void)
 #endif
 }
 
+/**
+ * @brief Validate display inputs and reserve the future drawing/refresh interface.
+ *
+ * @param reading Last valid sensor reading to report or display.
+ * @param battery Latest battery and USB measurement snapshot.
+ *
+ * @return -EINVAL for null inputs, otherwise -ENOTSUP until display drawing is implemented.
+ */
 int monitor_display_update(const struct monitor_reading *reading,
                            const struct battery_status *battery)
 {

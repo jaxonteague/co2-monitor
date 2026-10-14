@@ -4,15 +4,20 @@
 #include <zephyr/dt-bindings/pinctrl/nrf-pinctrl.h>
 #include <zephyr/dt-bindings/gpio/gpio.h>
 / {
+    zephyr,user {
+        /* JP3/JP4 short to ground: open links read inactive (high). */
+        link1-gpios = <&gpio0 27 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+        link2-gpios = <&gpio0 26 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+    };
     /delete-node/ leds;
     /delete-node/ buttons;
     /delete-node/ pwmleds;
-    user_rgb: user-rgb {
+    status_rgb: status-rgb {
         compatible = "gpio-leds";
         /* D7 is switched by Q4/Q3/Q2: gate high turns each colour on. */
-        user_rgb_red: red { gpios = <&gpio0 5 GPIO_ACTIVE_HIGH>; };
-        user_rgb_green: green { gpios = <&gpio0 4 GPIO_ACTIVE_HIGH>; };
-        user_rgb_blue: blue { gpios = <&gpio0 3 GPIO_ACTIVE_HIGH>; };
+        status_rgb_red: red { gpios = <&gpio0 5 GPIO_ACTIVE_HIGH>; };
+        status_rgb_green: green { gpios = <&gpio0 4 GPIO_ACTIVE_HIGH>; };
+        status_rgb_blue: blue { gpios = <&gpio0 3 GPIO_ACTIVE_HIGH>; };
     };
     aliases {
         /delete-property/ led0;
@@ -55,4 +60,5 @@
 &pwm0 { status = "disabled"; };
 &adc { status = "disabled"; };
 &nfct { status = "disabled"; };
+&uicr { nfct-pins-as-gpios; };
 &wdt0 { status = "okay"; };

@@ -1,8 +1,15 @@
+/**
+ * @file power.c
+ * @brief Configure the nPM1300 charger and wake signals, read battery and USB status, and
+ * provide a rough voltage-based charge estimate.
+ */
+
 #include "monitor.h"
 
 #include <errno.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/led.h>
+#include <zephyr/drivers/regulator.h>
 #include <zephyr/drivers/sensor.h>
 #include <zephyr/drivers/sensor/npm13xx_charger.h>
 #include <zephyr/drivers/mfd/npm13xx.h>
@@ -10,6 +17,13 @@
 #include <zephyr/sys/atomic.h>
 
 static atomic_t power_events;
+#if defined(CONFIG_REGULATOR_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(epaper_supply), okay)
+static const struct device *const eink_supply = DEVICE_DT_GET(DT_NODELABEL(epaper_supply));
+static const struct device *const unused_buck = DEVICE_DT_GET(DT_NODELABEL(unused_buck1));
+static const struct device *const unused_ldsw = DEVICE_DT_GET(DT_NODELABEL(unused_ldsw1));
+static bool eink_supply_enabled;
+static bool idle_power_ready;
+#endif
 #if defined(CONFIG_MFD_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(pmic), okay)
 static const struct device *const pmic = DEVICE_DT_GET(DT_NODELABEL(pmic));
 static const struct device *const pmic_gpio = DEVICE_DT_GET(DT_NODELABEL(pmic_gpio));
@@ -18,6 +32,13 @@ static struct gpio_callback pmic_callback;
 static struct gpio_callback warning_callback;
 static bool warning_ready;
 
+/**
+ * @brief Record deferred nPM1300 USB or charger events and wake the main thread.
+ *
+ * @param dev Device supplied by the callback.
+ * @param cb Callback registration supplied by the GPIO/MFD driver; unused by this handler.
+ * @param pins Driver event bitmask, or host GPIO pins that triggered the callback.
+ */
 static void on_pmic_event(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
 {
     ARG_UNUSED(dev);
@@ -33,6 +54,14 @@ static void on_pmic_event(const struct device *dev, struct gpio_callback *cb, ui
     monitor_notify_event();
 }
 
+/**
+ * @brief Signal a power-warning GPIO edge from interrupt context without performing I2C or UART
+ * work.
+ *
+ * @param dev Device supplied by the callback.
+ * @param cb Callback registration supplied by the GPIO/MFD driver; unused by this handler.
+ * @param pins Driver event bitmask, or host GPIO pins that triggered the callback.
+ */
 static void on_warning(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
 {
     ARG_UNUSED(dev);
@@ -43,6 +72,12 @@ static void on_warning(const struct device *dev, struct gpio_callback *cb, uint3
     monitor_notify_event();
 }
 
+/**
+ * @brief Configure the PMIC power-loss output and host interrupt while preserving the VSYS
+ * threshold.
+ *
+ * @return 0 on success, or a negative GPIO or PMIC communication error.
+ */
 static int setup_power_warning(void)
 {
     if (!device_is_ready(pmic_gpio) || !gpio_is_ready_dt(&warning_pin)) { return -ENODEV; }
@@ -63,6 +98,69 @@ static int setup_power_warning(void)
 }
 #endif
 
+/**
+ * @brief Keep unused supplies off and eliminate floating PMIC GPIO3/4 inputs.
+ * @return 0 on success, or the first setup error; every shutdown operation is attempted.
+ */
+int monitor_power_idle_init(void)
+{
+#if defined(CONFIG_REGULATOR_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(epaper_supply), okay)
+    if (!device_is_ready(pmic) || !device_is_ready(pmic_gpio) ||
+        !device_is_ready(unused_buck) || !device_is_ready(unused_ldsw) ||
+        !device_is_ready(eink_supply)) { return -ENODEV; }
+    int first_error = 0;
+    for (gpio_pin_t pin = 3; pin <= 4; pin++) {
+        /* Unconnected pins: fixed low, no pulls, no debounce or event-input mode. */
+        int ret = gpio_pin_configure(pmic_gpio, pin, GPIO_OUTPUT_INACTIVE);
+        if (first_error == 0) { first_error = ret; }
+    }
+    /* DT boot-off initializes regulator reference counts and clears GPIO control
+     * routing. Issue OFF tasks as well, including after MCU-only resets, rather
+     * than depending on PMIC reset defaults or regulator reference counts.
+     * BUCK1ENCLR = 0x0401; LDSW1ENCLR = 0x0801; LDSW2ENCLR = 0x0803.
+     * Never disable BUCK2.
+     */
+    int ret = mfd_npm13xx_reg_write(pmic, 0x04, 0x01, 1);
+    if (first_error == 0) { first_error = ret; }
+    ret = mfd_npm13xx_reg_write(pmic, 0x08, 0x01, 1);
+    if (first_error == 0) { first_error = ret; }
+    ret = mfd_npm13xx_reg_write(pmic, 0x08, 0x03, 1);
+    if (first_error == 0) { first_error = ret; }
+    eink_supply_enabled = false;
+    idle_power_ready = first_error == 0;
+    return first_error;
+#else
+    return -ENOTSUP;
+#endif
+}
+
+/**
+ * @brief Enable or disable the e-paper load switch without accumulating regulator references.
+ * @param enabled Requested EINK_3V supply state; repeated requests are harmless.
+ * @return 0 on success, or a negative readiness/driver error.
+ */
+int eink_power_set(bool enabled)
+{
+#if defined(CONFIG_REGULATOR_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(epaper_supply), okay)
+    if (!idle_power_ready) { return -ENODEV; }
+    if (enabled == eink_supply_enabled) { return 0; }
+    int ret = enabled ? regulator_enable(eink_supply) : regulator_disable(eink_supply);
+    if (ret == 0) { eink_supply_enabled = enabled; }
+    return ret;
+#else
+    ARG_UNUSED(enabled);
+    return -ENOTSUP;
+#endif
+}
+
+/**
+ * @brief Configure the power-warning signal and register USB/charger interrupt callbacks.
+ *
+ * @param warning_error Output for power-loss-warning setup, independent of IRQ registration.
+ *
+ * @return 0 if IRQ registration succeeds, or a negative error. Warning setup has its own output
+ * status.
+ */
 int monitor_power_interrupts_init(int *warning_error)
 {
     if (warning_error == NULL) { return -EINVAL; }
@@ -84,11 +182,21 @@ int monitor_power_interrupts_init(int *warning_error)
 #endif
 }
 
+/**
+ * @brief Atomically retrieve and clear accumulated power-event flags.
+ *
+ * @return Bitmask of MONITOR_POWER_EVENT_* flags received since the previous call.
+ */
 uint32_t monitor_power_take_events(void)
 {
     return (uint32_t)atomic_set(&power_events, 0);
 }
 
+/**
+ * @brief Read the live power-loss-warning GPIO when warning setup succeeded.
+ *
+ * @return true only when warning setup succeeded and the GPIO is currently active.
+ */
 bool monitor_power_warning_active(void)
 {
 #if defined(CONFIG_MFD_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(pmic), okay)
@@ -103,6 +211,13 @@ static const struct device *const charger = DEVICE_DT_GET(DT_NODELABEL(charger))
 static int power_setup_error = -ENODEV;
 #endif
 
+/**
+ * @brief Estimate uncalibrated charge percentage linearly from battery voltage, clamped to 0..100.
+ *
+ * @param voltage_mv Battery terminal voltage in millivolts.
+ *
+ * @return Approximate percentage clamped to 0..100; not a calibrated fuel-gauge result.
+ */
 uint8_t monitor_battery_rough_percent(int32_t voltage_mv)
 {
     /* Uncalibrated linear 3.3V..4.2V estimate, never used for charge control.
@@ -113,6 +228,11 @@ uint8_t monitor_battery_rough_percent(int32_t voltage_mv)
     return (uint8_t)((voltage_mv - 3300) * 100 / 900);
 }
 
+/**
+ * @brief Apply confirmed charger enable settings and keep the PMIC-driven blue LED off.
+ *
+ * @return 0 on successful setup, or a negative device, charger, or LED-driver error.
+ */
 int monitor_power_init(void)
 {
 #if defined(CONFIG_NPM13XX_CHARGER) && DT_NODE_HAS_STATUS(DT_NODELABEL(charger), okay)
@@ -136,6 +256,13 @@ int monitor_power_init(void)
 #endif
 }
 
+/**
+ * @brief Query USB power presence through the nPM1300, defaulting the output to false on failure.
+ *
+ * @param present Output for whether USB power is present; must not be null.
+ *
+ * @return 0 if USB status was read, or a negative error; present remains false on failure.
+ */
 int monitor_power_usb_present(bool *present)
 {
     if (present == NULL) { return -EINVAL; }
@@ -153,6 +280,15 @@ int monitor_power_usb_present(bool *present)
 #endif
 }
 
+/**
+ * @brief Read USB, battery voltage, charger status, and rough charge percentage with explicit
+ * validity flags.
+ *
+ * @param battery Output battery snapshot with per-field validity flags.
+ *
+ * @return 0 if all requested reads succeed, or a negative error; inspect validity flags for any
+ * acquired fields.
+ */
 int monitor_power_read(struct battery_status *battery)
 {
     if (battery == NULL) {

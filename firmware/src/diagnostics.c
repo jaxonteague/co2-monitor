@@ -1,3 +1,9 @@
+/**
+ * @file diagnostics.c
+ * @brief Provide USB-gated UART reports and commands, capture reset information, and manage UART
+ * power states.
+ */
+
 #include "monitor.h"
 
 #include <stdarg.h>
@@ -26,6 +32,13 @@ static int uart_error;
 static int uart_power_error;
 static bool serial_active = true;
 
+/**
+ * @brief Format and transmit a bounded UART message only while the UART is active and USB
+ * presence is confirmed.
+ *
+ * @param format printf-style message format.
+ * @param ... Arguments consumed by the message format.
+ */
 static void usb_print(const char *format, ...)
 {
     char line[192];
@@ -48,6 +61,12 @@ static void usb_print(const char *format, ...)
     }
 }
 
+/**
+ * @brief Buffer incoming UART bytes from interrupt context and notify the main thread.
+ *
+ * @param dev Device supplied by the callback.
+ * @param unused Unused UART callback context.
+ */
 static void uart_rx(const struct device *dev, void *unused)
 {
     ARG_UNUSED(unused);
@@ -64,6 +83,9 @@ static void uart_rx(const struct device *dev, void *unused)
     }
 }
 
+/**
+ * @brief Capture reset flags, register UART reception, and initially suspend the UART.
+ */
 void monitor_diagnostics_init(void)
 {
     reset_error = hwinfo_get_reset_cause(&reset_cause);
@@ -77,6 +99,14 @@ void monitor_diagnostics_init(void)
     }
 }
 
+/**
+ * @brief Resume or suspend UART for USB state changes and discard partial commands at transitions.
+ *
+ * @param connected Whether confirmed USB presence permits an active UART.
+ *
+ * @return 0 on successful transition or unchanged healthy state, or a negative UART
+ * power-management error.
+ */
 int monitor_diagnostics_usb(bool connected)
 {
     if (!device_is_ready(serial)) { return -ENODEV; }
@@ -101,6 +131,12 @@ int monitor_diagnostics_usb(bool connected)
     return 0;
 }
 
+/**
+ * @brief Print the saved boot/reset information, configuration, and command help when USB
+ * permits output.
+ *
+ * @param status Current initialization results and diagnostic counters.
+ */
 void monitor_diagnostics_startup(const struct monitor_diagnostic_status *status)
 {
     usb_print("\r\n[system] firmware=%s reset_flags=0x%08x reset_rc=%d uart_rc=%d\r\n",
@@ -113,9 +149,11 @@ void monitor_diagnostics_startup(const struct monitor_diagnostic_status *status)
                   !!(reset_cause & RESET_LOW_POWER_WAKE), !!(reset_cause & RESET_POR),
                   !!(reset_cause & RESET_BROWNOUT));
     }
-    usb_print("[config] sample_interval_ms=%u report_interval_ms=5000 uart=115200_8N1 sensor_init_rc=%d rgb_init_rc=%d\r\n",
-              monitor_sampling_interval_ms(), status->sensor_init_error, status->rgb_init_error);
+    usb_print("[config] sample_interval_ms=%u report_interval_ms=5000 uart=115200_8N1 sensor_init_rc=%d status_rgb_init_rc=%d\r\n",
+              monitor_sampling_interval_ms(), status->sensor_init_error, status->status_rgb_init_error);
     usb_print("[config] charger=4200mV_500mA ntc=none fuel_gauge=disabled display=deferred ble=deferred\r\n");
+    usb_print("[io] unused_mcu=disconnected links=pull_up init_rc=%d pmic_idle_rc=%d buck1=off ldsw1=off eink_supply=off\r\n",
+              status->board_io_init_error, status->power_idle_init_error);
     usb_print("[config] battery_warn_mV=%d critical_mV=%d recover_mV=%d check_ms=%u\r\n",
               MONITOR_BATTERY_WARN_MV, MONITOR_BATTERY_CRITICAL_MV,
               MONITOR_BATTERY_RECOVER_MV, MONITOR_BATTERY_CHECK_MS);
@@ -126,6 +164,13 @@ void monitor_diagnostics_startup(const struct monitor_diagnostic_status *status)
     usb_print("[help] commands: status | sample | interval <5..600 seconds> | help\r\n");
 }
 
+/**
+ * @brief Decode charger status into a descriptive state while prioritizing reported errors.
+ *
+ * @param battery Latest battery and USB measurement snapshot.
+ *
+ * @return Pointer to a static charger-state string; the caller must not modify or free it.
+ */
 static const char *charger_state(const struct battery_status *battery)
 {
     /* BCHGCHARGESTATUS bits, Nordic nPM1300 specification. */
@@ -140,6 +185,14 @@ static const char *charger_state(const struct battery_status *battery)
     return "idle";
 }
 
+/**
+ * @brief Print current readings, sampling health, battery policy, wake events, and watchdog status.
+ *
+ * @param reading Last valid sensor reading to report or display.
+ * @param battery Latest battery and USB measurement snapshot.
+ * @param status Current initialization results and diagnostic counters.
+ * @param policy Current battery policy state.
+ */
 void monitor_diagnostics_report(const struct monitor_reading *reading,
     const struct battery_status *battery, const struct monitor_diagnostic_status *status,
     const struct monitor_battery_policy *policy)
@@ -207,6 +260,15 @@ void monitor_diagnostics_report(const struct monitor_reading *reading,
     }
 }
 
+/**
+ * @brief Parse a completed UART command, validate its arguments, and return requested scheduler
+ * actions.
+ *
+ * @param last_sample_start Uptime in milliseconds at the last measurement start, or -1 before
+ * the first sample.
+ *
+ * @return Bitmask of MONITOR_COMMAND_* actions, or 0 for help, rejected commands, or absent USB.
+ */
 static uint32_t execute_command(int64_t last_sample_start)
 {
     bool present = false;
@@ -250,6 +312,16 @@ static uint32_t execute_command(int64_t last_sample_start)
     return 0;
 }
 
+/**
+ * @brief Process a bounded batch of UART input and discard malformed, overflowing, or
+ * disconnected commands.
+ *
+ * @param usb_connected Whether commands may be processed under the current USB connection state.
+ * @param last_sample_start Uptime in milliseconds at the last measurement start, or -1 before
+ * the first sample.
+ *
+ * @return Combined MONITOR_COMMAND_* action flags for the processed input batch.
+ */
 uint32_t monitor_diagnostics_commands(bool usb_connected, int64_t last_sample_start)
 {
     uint32_t actions = 0;

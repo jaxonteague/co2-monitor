@@ -1,3 +1,9 @@
+/**
+ * @file watchdog.c
+ * @brief Configure and feed the hardware watchdog while allowing normal timed sleep and debugger
+ * halts.
+ */
+
 #include "monitor.h"
 
 #include <errno.h>
@@ -8,6 +14,12 @@ static const struct device *const watchdog = DEVICE_DT_GET(DT_NODELABEL(wdt0));
 static int channel = -1;
 static bool started;
 
+/**
+ * @brief Install and start the hardware watchdog, running through sleep and pausing on debugger
+ * halt.
+ *
+ * @return 0 on successful setup, or a negative device or watchdog-driver error.
+ */
 int monitor_watchdog_init(void)
 {
     if (!device_is_ready(watchdog)) { return -ENODEV; }
@@ -23,6 +35,12 @@ int monitor_watchdog_init(void)
     return ret;
 }
 
+/**
+ * @brief Feed the configured watchdog from the main loop so other threads cannot hide a
+ * main-loop stall.
+ *
+ * @return 0 on success, or a negative error if setup failed or feeding fails.
+ */
 int monitor_watchdog_feed(void)
 {
     if (!started) { return -ENODEV; }

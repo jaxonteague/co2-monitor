@@ -207,6 +207,33 @@ architecture. Reference: [nRF52832 clock control](https://docs.nordicsemi.com/r/
 [RTC](https://docs.nordicsemi.com/r/bundle/ps_nrf52832/page/rtc.html), and
 [nPM1300 power-fail warning](https://docs.nordicsemi.com/r/bundle/ps_npm1300/page/chapters/core_components/plw/doc/frontpage.html).
 
+## Unused pins and supplies
+
+At boot, P0.02/09/10/23/24/25/28/29 are explicitly configured with
+`GPIO_DISCONNECTED`: input buffers and output drivers disconnected, pulls and
+GPIO sensing disabled. NFC pin use is disabled so P0.09/10 are ordinary GPIOs.
+Link 1 (P0.27/JP3) and Link 2 (P0.26/JP4) have internal pull-ups and are active-low
+inputs. A fitted link to ground draws current through its pull-up.
+
+nPM1300 GPIO3/4 are unconnected and configured as fixed low outputs, without
+pulls or debounce. BUCK1/VOUT1, unused LSIN1/LSOUT1 (tied to ground), and
+LSOUT2/EINK_3V are explicitly switched off;
+their regulator nodes use `regulator-boot-off`, including after MCU-only resets.
+BUCK2 stays on at 3.0 V. LSIN2 remains connected to that rail; only its switched
+output is disabled. The unused outputs have active discharge disabled.
+
+For future display work, call `eink_power_set(true)` before using the
+panel and `eink_power_set(false)` after shutting it down. These calls
+are idempotent and return errors; use them from the main thread. LDO2 is already
+configured in load-switch mode, so no overlay change is needed to power the
+panel. Display GPIO/SPI initialization and prevention of back-power through
+signal pins must be handled when the display implementation is added.
+
+Startup UART `[io]` reports MCU pin setup and PMIC idle setup return codes;
+`buck1=off`, `ldsw1=off` and `eink_supply=off` describe the requested startup policy. A nonzero
+setup return code means that policy was not confirmed. Check these codes,
+measure LSOUT2 voltage and idle current, and verify link levels on hardware.
+
 ## Hardware acceptance checks
 
 Once the board arrives, confirm USB insertion/removal gates UART output, compare
