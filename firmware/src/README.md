@@ -17,8 +17,7 @@
 - `events.c`: semaphore wake-up for PMIC and UART events or RTC deadlines.
 - `board_io.c`: disconnects unused MCU GPIOs and enables Link 1/2 pull-ups.
 - `status_rgb.c`: unused D7 RGB control template. Startup sets red P0.05, green P0.04,
-  and blue P0.03 inactive. Q4/Q3/Q2 make these active-high signals despite the
-  LED's common anode. Future code can call `status_rgb_set(red, green, blue)`
+  and blue P0.03 inactive. Future code can call `status_rgb_set(red, green, blue)`
   with boolean channels (all false turns it off); check the returned error.
   No blinking, PWM, automatic status policy, or BLE integration is enabled.
 
@@ -36,7 +35,9 @@ with PMIC interrupt-based USB detection. Blocking STCC4 conversions and I2C/UART
 jitter. UART RX interrupts buffer input during conversions while USB is connected;
 UART is suspended without USB and I2C uses runtime power management.
 Bounded sensor retries run at five-second spacing after recoverable errors.
-Healthy battery policy checks follow the sampling interval; low/critical/USB
-checks run every 30 seconds. Display calls are
+Without USB, battery voltage and policy update on existing application wakes,
+without a separate battery timer. Critical state pauses sampling and checks
+recovery on PMIC events or the ten-minute watchdog wake. USB policy checks
+run every 30 seconds. Display calls are
 deferred. Later work can move these tasks onto separate work queues if necessary.
 See `../SAMPLING.md` for sleep sequencing and the adaptive sampling API.

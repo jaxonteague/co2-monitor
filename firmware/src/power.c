@@ -16,6 +16,20 @@
 #include <zephyr/dt-bindings/gpio/nordic-npm13xx-gpio.h>
 #include <zephyr/sys/atomic.h>
 
+/* The PMIC's 7-bit I2C device address comes from the pmic devicetree node.
+ * These constants identify register blocks and offsets inside that device.
+ */
+#define NPM1300_BUCK_BASE 0x04U
+#define NPM1300_BUCK1_ENABLE_CLEAR 0x01U
+#define NPM1300_GPIO_BASE 0x06U
+#define NPM1300_GPIO0_PULL_UP 0x0AU
+#define NPM1300_GPIO0_PULL_DOWN 0x0FU
+#define NPM1300_LOAD_SWITCH_BASE 0x08U
+#define NPM1300_LOAD_SWITCH1_CLEAR 0x01U
+#define NPM1300_LOAD_SWITCH2_CLEAR 0x03U
+#define NPM1300_POWER_FAIL_BASE 0x09U
+#define NPM1300_POWER_FAIL_CONFIG 0x00U
+
 static atomic_t power_events;
 #if defined(CONFIG_REGULATOR_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(epaper_supply), okay)
 static const struct device *const epaper_supply = DEVICE_DT_GET(DT_NODELABEL(epaper_supply));
@@ -92,7 +106,8 @@ static int setup_power_warning(void)
     if (ret != 0) { return ret; }
     /* POFCONFIG: enable active-high warning; preserve the existing VSYS
      * threshold (reset default 2.8V). Raising it could reset the PMIC. */
-    ret = mfd_npm13xx_reg_update(pmic, 0x09, 0x00, BIT(0) | BIT(1), BIT(0) | BIT(1));
+    ret = mfd_npm13xx_reg_update(pmic, NPM1300_POWER_FAIL_BASE, NPM1300_POWER_FAIL_CONFIG,
+                                BIT(0) | BIT(1), BIT(0) | BIT(1));
     warning_ready = ret == 0;
     return ret;
 }
@@ -120,11 +135,11 @@ int power_idle_init(void)
      * BUCK1ENCLR = 0x0401; LDSW1ENCLR = 0x0801; LDSW2ENCLR = 0x0803.
      * Never disable BUCK2.
      */
-    int ret = mfd_npm13xx_reg_write(pmic, 0x04, 0x01, 1);
+    int ret = mfd_npm13xx_reg_write(pmic, NPM1300_BUCK_BASE, NPM1300_BUCK1_ENABLE_CLEAR, 1);
     if (first_error == 0) { first_error = ret; }
-    ret = mfd_npm13xx_reg_write(pmic, 0x08, 0x01, 1);
+    ret = mfd_npm13xx_reg_write(pmic, NPM1300_LOAD_SWITCH_BASE, NPM1300_LOAD_SWITCH1_CLEAR, 1);
     if (first_error == 0) { first_error = ret; }
-    ret = mfd_npm13xx_reg_write(pmic, 0x08, 0x03, 1);
+    ret = mfd_npm13xx_reg_write(pmic, NPM1300_LOAD_SWITCH_BASE, NPM1300_LOAD_SWITCH2_CLEAR, 1);
     if (first_error == 0) { first_error = ret; }
     epaper_supply_enabled = false;
     idle_power_ready = first_error == 0;
@@ -169,9 +184,9 @@ int power_interrupts_init(int *warning_error)
     if (!device_is_ready(pmic)) { return -ENODEV; }
     *warning_error = setup_power_warning();
     /* MFD init sets GPIO0 mode to IRQ; clear its default weak pulls. */
-    int ret = mfd_npm13xx_reg_write(pmic, 0x06, 0x0a, 0);
+    int ret = mfd_npm13xx_reg_write(pmic, NPM1300_GPIO_BASE, NPM1300_GPIO0_PULL_UP, 0);
     if (ret != 0) { return ret; }
-    ret = mfd_npm13xx_reg_write(pmic, 0x06, 0x0f, 0);
+    ret = mfd_npm13xx_reg_write(pmic, NPM1300_GPIO_BASE, NPM1300_GPIO0_PULL_DOWN, 0);
     if (ret != 0) { return ret; }
     gpio_init_callback(&pmic_callback, on_pmic_event,
         BIT(NPM13XX_EVENT_VBUS_DETECTED) | BIT(NPM13XX_EVENT_VBUS_REMOVED) |

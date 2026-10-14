@@ -21,7 +21,8 @@
 #define BATTERY_NORMAL_MV 3500
 #define BATTERY_LOW_MV 3400
 #define BATTERY_CRITICAL_MV 3200
-#define BATTERY_CHECK_INTERVAL_MS 30000U
+/* USB-powered policy checks only; battery operation checks on existing wakes. */
+#define BATTERY_USB_POLICY_INTERVAL_MS 30000U
 #define MONITOR_SENSOR_MAX_RETRIES 2U
 /* Keep the hardware watchdog running through the longest permitted idle. */
 #define MONITOR_WATCHDOG_TIMEOUT_MS (MONITOR_SAMPLE_MAX_MS + 30000U)

@@ -14,7 +14,7 @@ struct app_state {
     struct monitor_diagnostic_status status;
     int64_t next_report;
     int64_t next_usb_check;
-    int64_t next_battery_check;
+    int64_t next_usb_battery_check;
     bool connected;
     bool warning_was_active;
 };
@@ -55,7 +55,7 @@ static bool handle_power_warning(void)
     if (app.warning_was_active) {
         app.warning_was_active = false;
         app.next_usb_check = 0;
-        app.next_battery_check = 0;
+        app.next_usb_battery_check = 0;
         app.status.last_sample_start = -1;
     }
     return false;
@@ -86,7 +86,7 @@ static bool update_usb(int64_t now, uint32_t power_events)
             app.battery.critical_readings = 0;
         }
         if (inserted) {
-            app.next_battery_check = now;
+            app.next_usb_battery_check = now;
             diagnostics_startup(&app.status);
         }
     }
@@ -94,18 +94,16 @@ static bool update_usb(int64_t now, uint32_t power_events)
 }
 
 /**
- * @brief Perform due battery checks and handle low/critical state transitions.
+ * @brief Check battery on application wakes without USB, or at USB policy deadlines.
  * @param now Uptime captured at the start of this iteration.
  */
 static void check_battery(int64_t now)
 {
-    if (now >= app.next_battery_check) {
+    if (!app.connected || now >= app.next_usb_battery_check) {
         (void)power_read(&app.battery);
         enum battery_level previous = app.battery.level;
         battery_policy_update(&app.battery);
-        uint32_t check_interval = app.battery.level == BATTERY_NORMAL && !app.connected ?
-            sampling_interval_ms() : BATTERY_CHECK_INTERVAL_MS;
-        app.next_battery_check = k_uptime_get() + check_interval;
+        app.next_usb_battery_check = k_uptime_get() + BATTERY_USB_POLICY_INTERVAL_MS;
         if (app.battery.level == BATTERY_CRITICAL && previous != app.battery.level) {
             app.status.critical_sleep_error = sensor_init();
             app.status.recovery_pending = false;
@@ -176,12 +174,20 @@ void app_wait(void)
     app.status.watchdog_feed_error = watchdog_feed();
     /* No polling tick: the RTC wakes us at the next deadline. PMIC and
      * UART callbacks release the semaphore immediately between deadlines. */
-    int64_t deadline = MIN(app.next_battery_check, app.next_usb_check);
+    int64_t deadline = app.next_usb_check;
     if (app.battery.level != BATTERY_CRITICAL) {
         uint32_t interval = app.status.recovery_pending ? MONITOR_SAMPLE_MIN_MS :
                             sampling_interval_ms();
         deadline = MIN(deadline, app.status.last_sample_start + interval);
+    } else {
+        /* Sampling is paused: bound sleep to feed the running watchdog.
+         * Battery recovery is checked on this wake, without a battery timer.
+         */
+        deadline = MIN(deadline, k_uptime_get() + MONITOR_SAMPLE_MAX_MS);
     }
-    if (app.connected) { deadline = MIN(deadline, app.next_report); }
+    if (app.connected) {
+        deadline = MIN(deadline, app.next_report);
+        deadline = MIN(deadline, app.next_usb_battery_check);
+    }
     events_wait_until(deadline);
 }

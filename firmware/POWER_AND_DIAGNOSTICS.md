@@ -138,9 +138,17 @@ or a driver that failed device initialization at boot. Recovery return codes and
 attempt/success/exhaustion totals are reported over UART. A zero bus recovery
 return does not itself prove the sensor has recovered; the measurement does.
 
-Battery policy checks fresh voltage at the configured sampling interval while
-healthy and on battery (five minutes by default), and every 30 seconds while
-low/critical or on USB:
+Without USB, battery voltage and policy are checked whenever the application
+processes an existing wake: normally before each scheduled sample (five minutes
+by default), or on a sensor retry or PMIC event. There is no independent battery
+check deadline, including in the low state. Brief RTC bookkeeping interrupts
+do not themselves run an application battery check. With USB connected, policy
+checks remain every 30 seconds, with voltage also refreshed for UART reports.
+
+Critical state pauses sensor sampling. The application then wakes on PMIC
+events or at the ten-minute watchdog maintenance deadline, checking battery
+recovery on that wake. Two-check critical confirmation follows actual wake
+checks, rather than requesting a second wake after 30 seconds:
 
 | Condition, without USB | Action |
 |---|---|
@@ -175,8 +183,9 @@ thread cannot hide a main-loop hang. It continues running in CPU idle sleep and
 pauses while a debugger halts the CPU. Reset reporting already decodes watchdog
 resets. Setup/feed errors are exposed in UART diagnostics. On nRF52832 the running
 watchdog cannot be stopped without a reset. This timeout covers the maximum
-ten-minute sampling interval plus 30 seconds of processing margin, avoiding a
-periodic wake solely to feed the watchdog. It replaces the earlier 30-second
+ten-minute sampling interval plus 30 seconds of processing margin. Normal
+sampling feeds it without additional wake-ups; critical state, with sampling
+paused, bounds idle to ten minutes to keep it fed. It replaces the earlier 30-second
 timeout; a stalled main loop can now take up to 10.5 minutes to reset.
 
 Zephyr's tickless idle lets the CPU enter System ON idle sleep while the main
