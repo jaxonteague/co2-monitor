@@ -290,10 +290,16 @@ int power_idle_init(void);
 int epaper_power_set(bool enabled);
 
 /**
- * @brief Disconnect unused MCU pins and enable internal pull-ups on Link 1/2.
+ * @brief Read Link 1/2 at boot, then disconnect them and unused MCU pins.
  * @return 0 on success, or the first GPIO/device error.
  */
 int board_io_init(void);
+
+/**
+ * @brief Return the cached boot link states, valid when board_io_init() succeeded.
+ * @return Bit 0 indicates fitted Link 1; bit 1 indicates fitted Link 2.
+ */
+uint32_t board_io_links(void);
 
 /**
  * @brief Read USB, battery voltage, charger status, and rough charge percentage with explicit

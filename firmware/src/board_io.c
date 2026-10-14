@@ -1,6 +1,6 @@
 /**
  * @file board_io.c
- * @brief Disconnect unused MCU pins and configure the grounded link inputs with pull-ups.
+ * @brief Read configuration links at boot and disconnect unused MCU inputs.
  */
 
 #include "monitor.h"
@@ -9,8 +9,19 @@
 #include <zephyr/drivers/gpio.h>
 #include <hal/nrf_gpio.h>
 
+static uint32_t boot_links;
+
 /**
- * @brief Disable unused pin buffers, outputs, pulls and sensing, then enable link input pull-ups.
+ * @brief Return the boot link snapshot; bits 0/1 indicate fitted Link 1/2.
+ * @return Cached active-link bitmask; check board_io_init() for read errors.
+ */
+uint32_t board_io_links(void)
+{
+    return boot_links;
+}
+
+/**
+ * @brief Read links once with pull-ups, then disable their buffers, pulls and sensing.
  * @return 0 on success, or the first GPIO configuration error; all pins are attempted.
  */
 int board_io_init(void)
@@ -22,6 +33,7 @@ int board_io_init(void)
         GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), link2_gpios),
     };
     int first_error = 0;
+    boot_links = 0;
 
     if (!device_is_ready(port)) { return -ENODEV; }
     for (size_t i = 0; i < ARRAY_SIZE(unused); i++) {
@@ -35,6 +47,17 @@ int board_io_init(void)
     }
     for (size_t i = 0; i < ARRAY_SIZE(links); i++) {
         int ret = gpio_pin_configure_dt(&links[i], GPIO_INPUT);
+        if (ret == 0) {
+            /* Allow the pulled-up input to settle before capturing its boot state. */
+            k_busy_wait(100);
+            ret = gpio_pin_get_dt(&links[i]);
+            if (ret > 0) { boot_links |= BIT(i); }
+            if (ret >= 0) { ret = 0; }
+        }
+        if (first_error == 0) { first_error = ret; }
+        /* Disconnect even if configuration or reading failed. */
+        ret = gpio_pin_configure(port, links[i].pin, GPIO_DISCONNECTED);
+        if (ret == 0) { nrf_gpio_cfg_default(links[i].pin); }
         if (first_error == 0) { first_error = ret; }
     }
     return first_error;
