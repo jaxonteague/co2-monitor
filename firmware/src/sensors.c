@@ -14,7 +14,7 @@
 #include <zephyr/pm/device_runtime.h>
 
 #if defined(CONFIG_STCC4) && DT_NODE_HAS_STATUS(DT_NODELABEL(co2_sensor), okay)
-/* The STCC4's 7-bit I2C address is defined by co2_sensor.reg in peripherals.overlay. */
+/* The STCC4's 7-bit I2C address is defined by co2_sensor.reg in the custom board devicetree. */
 static const struct device *const sensor = DEVICE_DT_GET(DT_NODELABEL(co2_sensor));
 static const struct i2c_dt_spec sensor_bus = I2C_DT_SPEC_GET(DT_NODELABEL(co2_sensor));
 K_MUTEX_DEFINE(sensor_lock);

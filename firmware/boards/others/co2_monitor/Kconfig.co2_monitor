@@ -1,0 +1,3 @@
+# BMD-300 contains the 512 KiB flash / 64 KiB RAM nRF52832.
+config BOARD_CO2_MONITOR
+    select SOC_NRF52832_QFAA

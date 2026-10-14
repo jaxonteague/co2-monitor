@@ -1,0 +1,35 @@
+/* PCB peripheral pin routing and disconnected sleep states. */
+#include <zephyr/dt-bindings/pinctrl/nrf-pinctrl.h>
+
+&pinctrl {
+    co2_uart_default: co2_uart_default {
+        group1 { psels = <NRF_PSEL(UART_TX, 0, 6)>, <NRF_PSEL(UART_RX, 0, 7)>; };
+    };
+    co2_uart_sleep: co2_uart_sleep {
+        group1 {
+            psels = <NRF_PSEL(UART_TX, 0, 6)>, <NRF_PSEL(UART_RX, 0, 7)>;
+            low-power-enable;
+        };
+    };
+};
+
+&pinctrl {
+    co2_i2c_default: co2_i2c_default {
+        group1 { psels = <NRF_PSEL(TWIM_SDA, 0, 11)>, <NRF_PSEL(TWIM_SCL, 0, 12)>; };
+    };
+    co2_i2c_sleep: co2_i2c_sleep {
+        group1 {
+            psels = <NRF_PSEL(TWIM_SDA, 0, 11)>, <NRF_PSEL(TWIM_SCL, 0, 12)>;
+            low-power-enable;
+        };
+    };
+    co2_spi_default: co2_spi_default {
+        group1 { psels = <NRF_PSEL(SPIM_SCK, 0, 13)>, <NRF_PSEL(SPIM_MOSI, 0, 14)>; };
+    };
+    co2_spi_sleep: co2_spi_sleep {
+        group1 {
+            psels = <NRF_PSEL(SPIM_SCK, 0, 13)>, <NRF_PSEL(SPIM_MOSI, 0, 14)>;
+            low-power-enable;
+        };
+    };
+};

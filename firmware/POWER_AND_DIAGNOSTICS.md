@@ -1,7 +1,7 @@
 # USB diagnostics and nPM1300 setup
 
-Use `build-peripherals` for battery/USB measurements. The basic build has no
-PMIC driver, so it deliberately stays silent rather than assuming USB is present.
+Use the single `build` configuration for battery/USB measurements. The PMIC
+and sensor drivers are enabled by default.
 UART uses P0.06 TX / P0.07 RX at 115200 baud, 8N1, without flow control.
 
 The application reads USB status at startup and when nPM1300 interrupts signal
@@ -282,5 +282,5 @@ with USB removed, then verify I2C and UART function after repeated suspend/resum
 To validate watchdog resets, use a test firmware that intentionally stops feeding
 without halting through a debugger (the debugger halt intentionally pauses it).
 
-Both configurations compile with SDK v3.4.1. UART/USB gating, PMIC settings,
+The normal configuration compiles with SDK v3.4.1. UART/USB gating, PMIC settings,
 and voltage accuracy have not been tested on the actual board yet.

@@ -1,7 +1,13 @@
 {
   "folders": [
-    { "name": "firmware", "path": "." },
-    { "name": "Nordic SDK v3.4.1", "path": "C:/ncs/v3.4.1" }
+    {
+      "name": "firmware",
+      "path": "."
+    },
+    {
+      "name": "Nordic SDK v3.4.1",
+      "path": "C:/ncs/v3.4.1"
+    }
   ],
   "extensions": {
     "recommendations": [
@@ -12,16 +18,28 @@
     ]
   },
   "settings": {
-    "nrf-connect.applications": ["C:/Projects/co2-monitor/firmware"],
-    "files.exclude": { "**/build": true },
-    "search.exclude": { "**/build*/**": true, "**/out/**": true },
+    "nrf-connect.applications": [
+      "C:/Projects/co2-monitor/firmware"
+    ],
+    "files.exclude": {
+      "**/build": true
+    },
+    "search.exclude": {
+      "**/build*/**": true,
+      "**/out/**": true
+    },
     "files.insertFinalNewline": true,
     "files.trimTrailingWhitespace": true,
-    "editor.rulers": [100],
+    "editor.rulers": [
+      100
+    ],
     "C_Cpp.default.compileCommands": "${workspaceFolder:firmware}/build/firmware/compile_commands.json",
-    "cortex-debug.JLinkGDBServerPath": "C:/Users/jaxon/SEGGER/JLink/JLinkGDBServerCL.exe",
+    "cortex-debug.JLinkGDBServerPath": "${env:USERPROFILE}/SEGGER/JLink/JLinkGDBServerCL.exe",
     "terminal.integrated.env.windows": {
-      "PATH": "C:\\Users\\jaxon\\SEGGER\\JLink;${env:PATH}"
-    }
+      "PATH": "${env:USERPROFILE}\\SEGGER\\JLink;${env:PATH}"
+    },
+    "nrf-connect.boardRoots": [
+      "C:/Projects/co2-monitor/firmware"
+    ]
   }
 }

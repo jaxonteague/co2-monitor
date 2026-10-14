@@ -1,0 +1,14 @@
+identifier: co2_monitor/nrf52832
+name: CO2 monitor BMD-300
+vendor: others
+type: mcu
+arch: arm
+ram: 64
+flash: 512
+toolchain:
+  - zephyr
+  - gnuarmemb
+supported:
+  - gpio
+  - i2c
+  - watchdog

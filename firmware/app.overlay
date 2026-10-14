@@ -1,64 +1,23 @@
-/* Temporary nrf52dk/nrf52832 base; replace with a custom board later.
- * Remove evaluation-board devices so they cannot claim this PCB's pins.
- */
-#include <zephyr/dt-bindings/pinctrl/nrf-pinctrl.h>
-#include <zephyr/dt-bindings/gpio/gpio.h>
-/ {
-    zephyr,user {
-        /* JP3/JP4 short to ground: open links read inactive (high). */
-        link1-gpios = <&gpio0 27 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
-        link2-gpios = <&gpio0 26 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
-    };
-    /delete-node/ leds;
-    /delete-node/ buttons;
-    /delete-node/ pwmleds;
-    status_rgb: status-rgb {
-        compatible = "gpio-leds";
-        /* D7 is switched by Q4/Q3/Q2: gate high turns each colour on. */
-        status_rgb_red: red { gpios = <&gpio0 5 GPIO_ACTIVE_HIGH>; };
-        status_rgb_green: green { gpios = <&gpio0 4 GPIO_ACTIVE_HIGH>; };
-        status_rgb_blue: blue { gpios = <&gpio0 3 GPIO_ACTIVE_HIGH>; };
-    };
-    aliases {
-        /delete-property/ led0;
-        /delete-property/ led1;
-        /delete-property/ led2;
-        /delete-property/ led3;
-        /delete-property/ pwm-led0;
-        /delete-property/ sw0;
-        /delete-property/ sw1;
-        /delete-property/ sw2;
-        /delete-property/ sw3;
-        /delete-property/ mcuboot-button0;
-        /delete-property/ mcuboot-led0;
-    };
-};
-&pinctrl {
-    co2_uart_default: co2_uart_default {
-        group1 { psels = <NRF_PSEL(UART_TX, 0, 6)>, <NRF_PSEL(UART_RX, 0, 7)>; };
-    };
-    co2_uart_sleep: co2_uart_sleep {
-        group1 {
-            psels = <NRF_PSEL(UART_TX, 0, 6)>, <NRF_PSEL(UART_RX, 0, 7)>;
-            low-power-enable;
-        };
-    };
-};
-&uart0 {
+/* Application policy; physical pin/device definitions live in the custom board. */
+#include <zephyr/dt-bindings/sensor/stcc4.h>
+
+&i2c0 { status = "okay"; zephyr,pm-device-runtime-auto; };
+&pmic { status = "okay"; };
+&pmic_gpio { status = "okay"; };
+&pmic_leds { status = "okay"; };
+&pmic_regulators { status = "okay"; };
+&unused_buck1 { status = "okay"; };
+&main_supply { status = "okay"; };
+&unused_ldsw1 { status = "okay"; };
+&epaper_supply { status = "okay"; };
+&co2_sensor { status = "okay"; measurement-mode = <STCC4_DT_MODE_SINGLE_SHOT>; };
+&charger {
     status = "okay";
-    current-speed = <115200>;
-    /delete-property/ hw-flow-control;
-    pinctrl-0 = <&co2_uart_default>;
-    pinctrl-1 = <&co2_uart_sleep>;
-    pinctrl-names = "default", "sleep";
+    charging-enable;
+    /* User-selected 4.20 V / 240 mA, with minimum 10% (24 mA) termination. */
+    term-microvolt = <4200000>;
+    current-microamp = <240000>;
+    term-current-percent = <10>;
+    dischg-limit-microamp = <1000000>;
+    vbus-limit-microamp = <100000>;
 };
-&i2c0 { status = "disabled"; };
-&i2c1 { status = "disabled"; };
-&spi0 { status = "disabled"; };
-&spi1 { status = "disabled"; };
-&spi2 { status = "disabled"; };
-&pwm0 { status = "disabled"; };
-&adc { status = "disabled"; };
-&nfct { status = "disabled"; };
-&uicr { nfct-pins-as-gpios; };
-&wdt0 { status = "okay"; };

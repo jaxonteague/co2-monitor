@@ -3,17 +3,17 @@
 The installed nRF Connect SDK v3.4.1 includes STCC4, SSD16XX and nPM13xx
 drivers. No extra downloaded sensor libraries or west workspace are needed.
 
-Enable the optional configuration in Nordic's Add Build Configuration dialog:
+The single normal configuration includes the PMIC and sensor drivers in
+`prj.conf` and enables their devices in `app.overlay`. No extra fragments are
+required. In Nordic's Add Build Configuration dialog, select:
 
-- Board: `nrf52dk/nrf52832`
-- Build directory: `build-peripherals`
-- Extra Kconfig fragment: `peripherals.conf`
-- Extra Devicetree overlay: `peripherals.overlay` (in addition to `app.overlay`)
+- Board: `co2_monitor/nrf52832`
+- Build directory: `build`
 
 Or use an SDK-enabled nRF Connect terminal from the space-free firmware path:
 
 ```powershell
-west build -b nrf52dk/nrf52832 -d build-peripherals . -- '-DEXTRA_CONF_FILE=peripherals.conf' '-DEXTRA_DTC_OVERLAY_FILE=peripherals.overlay'
+west build -b co2_monitor/nrf52832 -d build .
 ```
 
 The application fetches STCC4 CO2/temperature/humidity and nPM1300 battery

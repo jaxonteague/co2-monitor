@@ -2,7 +2,8 @@
 
 Minimal nRF Connect SDK / Zephyr UART bring-up for the BMD-300 (nRF52832,
 512 KiB flash / 64 KiB RAM). Successfully compiled with nRF Connect SDK
-v3.4.1 (Zephyr 4.4.2) on 2026-10-12; not yet tested on hardware.
+v3.4.1 (Zephyr 4.4.2). The custom board target is `co2_monitor/nrf52832`;
+hardware testing is still pending.
 
 ## Install and open
 
@@ -21,16 +22,18 @@ v3.4.1 (Zephyr 4.4.2) on 2026-10-12; not yet tested on hardware.
 3. Install a stable SDK release and its matching toolchain together. Prefer
    the pre-packaged installation at `C:\ncs`; avoid preview releases.
 4. Add this `firmware` folder as an existing application.
-5. Add a build configuration using `nrf52dk/nrf52832`. `app.overlay` remaps
-   UART and removes DK LEDs/buttons. This is a temporary base for bring-up,
-   not a claim that this PCB is an nRF52 DK.
+5. Add a build configuration using **`co2_monitor/nrf52832`**. The custom
+   board is in `boards/others/co2_monitor`; the firmware workspace is its board
+   root. `app.overlay` holds application policy instead of DK pin overrides.
+   Both ordinary builds and sysbuild register this board root automatically.
+   Use build directory `build`; no extra Kconfig fragments or overlays are needed.
 6. Build. The verified SDK v3.4.1 build uses sysbuild and places the application
    ELF at `build/firmware/zephyr/zephyr.elf`.
 
 From an **nRF Connect terminal** with the installed SDK/toolchain selected:
 
 ```powershell
-west build -b nrf52dk/nrf52832 -d build . --pristine
+west build -b co2_monitor/nrf52832 -d build . --pristine
 west flash -d build --runner jlink
 ```
 
@@ -55,8 +58,7 @@ The CH340K USB-to-UART connection alone does not provide SWD programming.
 Repair the swapped J3 SWDIO/SWO wiring before using that connector:
 U6 pad 44 -> J3 pin 4; U6 pad 36 -> J3 pin 8.
 Open the CH340 serial port at 115200 baud, 8N1, without hardware flow control.
-Use the peripheral build for USB-gated diagnostics about every five seconds.
-The basic build stays silent because it has no PMIC-based USB detection.
+The normal build includes USB-gated diagnostics about every five seconds.
 See `POWER_AND_DIAGNOSTICS.md` for battery settings and report format.
 
 ## Board connections confirmed from schematic
@@ -81,7 +83,7 @@ See `PERIPHERALS.md` for the optional native-driver configuration already added
 for STCC4 and nPM1300. The saved 200 x 200 SSD1681 display configuration is
 disabled until sensor and UART bring-up are complete.
 
-- Create a dedicated custom board definition after confirming the SDK version.
+- Validate the custom board pin routing, crystal and SWD connection on hardware.
 - Add the M24512 EEPROM driver to the existing shared I2C bus.
 - Validate STCC4/SHT41 readout and nPM1300 voltage/USB reporting on hardware.
 - Validate the configured 4.2V/240mA charging with 24mA termination on hardware. No NTC is fitted;

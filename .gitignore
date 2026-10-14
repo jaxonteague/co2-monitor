@@ -10,3 +10,44 @@
 # Generated firmware builds
 firmware/build*/
 firmware/out/
+
+# Compiled firmware, diagnostics and local debugger/editor state
+*.elf
+*.hex
+*.bin
+*.map
+*.log
+*.dmp
+*.dump
+*.core
+**/.vscode/settings.json
+**/.vscode/launch.json
+**/.vscode-nrf-connect.json
+**/__pycache__/
+*.pyc
+**/.cache/
+**/.codex/
+
+# Temporary PCB reports, legacy saves and local component database
+**/tmp*.rpt
+*.kicad_sch_old
+*.bak
+**/jlcpcb/project.db
+**/jlcpcb/project.db-journal
+**/jlcpcb/project.db-wal
+**/jlcpcb/project.db-shm
+
+# Local secrets and private signing/authentication keys
+.env
+.env.*
+!.env.example
+!.env.template
+**/.secrets/
+**/.ssh/
+**/.aws/
+**/credentials.json
+**/secrets.json
+*.pem
+*.key
+*.p12
+*.pfx
