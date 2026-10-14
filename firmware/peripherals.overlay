@@ -76,9 +76,9 @@
         };
         charger: charger {
             compatible = "nordic,npm1300-charger";
-            /* User-selected: 4.2V termination, 500mA maximum charge current. */
+            /* User-selected: 4.2V, 240mA maximum charge, 10% (24mA) termination. */
             term-microvolt = <4200000>;
-            current-microamp = <500000>;
+            current-microamp = <240000>;
             term-current-percent = <10>;
             dischg-limit-microamp = <1000000>;
             vbus-limit-microamp = <100000>;

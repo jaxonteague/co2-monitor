@@ -83,16 +83,21 @@ There is no battery NTC thermistor. The charger driver uses `thermistor-ohms=0`
 and does not report battery temperature. MCU/PMIC die or ambient temperature
 must not be presented as measured battery temperature.
 
-BUCK2 (schematic VOUT2) is set to 3.0 V and always on. Other PMIC outputs are
-not changed by this regulator configuration. The charger driver programs
-user-confirmed 4.2 V termination and a user-selected 500 mA maximum charge current
-(about 0.42C of 1200 mAh), with 10% termination current (50 mA), a 100 mA startup USB input limit and
+BUCK2 (schematic VOUT2) is set to 3.0 V and always on. Unused outputs are
+disabled as described below. The charger driver programs
+user-confirmed 4.2 V termination and a user-selected 240 mA maximum charge current
+(about 0.20C of 1200 mAh), with minimum 10% termination current (24 mA), a 100 mA startup USB input limit and
 1 A battery discharge limit. Charging is enabled. The application reads USB-C
 source capability through the PMIC: default 500 mA sources receive a 500 mA
 input limit, while sources advertising at least 1.5 A receive a 1 A input limit.
-Actual charging can be lower than 500 mA due to source limits, system load,
+Actual charging can be lower than 240 mA due to source limits, system load,
 thermal regulation and the constant-voltage taper. Without an NTC, the board cannot provide
 battery-temperature-based charging protection.
+
+The supplied manufacturer sheet specifies a 240 mA limit at 0–15°C and standard
+600 mA charging at 25±2°C. The selected 240 mA meets the listed current limit
+for 0–15°C; charging-temperature limits are not enforced without battery-temperature sensing.
+The sheet's 12 mA termination is lower than the configured 24 mA.
 
 ## PMIC status LED
 

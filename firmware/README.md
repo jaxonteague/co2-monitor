@@ -84,7 +84,7 @@ disabled until sensor and UART bring-up are complete.
 - Create a dedicated custom board definition after confirming the SDK version.
 - Add the M24512 EEPROM driver to the existing shared I2C bus.
 - Validate STCC4/SHT41 readout and nPM1300 voltage/USB reporting on hardware.
-- Validate the configured 4.2V/500mA charging on hardware. No NTC is fitted;
+- Validate the configured 4.2V/240mA charging with 24mA termination on hardware. No NTC is fitted;
   see `POWER_AND_DIAGNOSTICS.md` for settings and limitations.
 - Use rough voltage-based battery percentage; model-based fuel gauging is
   intentionally excluded. No external battery ADC divider is needed.

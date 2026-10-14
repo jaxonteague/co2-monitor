@@ -244,7 +244,7 @@ int power_init(void)
     power_setup_error = led_off(leds, 0);
     if (power_setup_error != 0) { return power_setup_error; }
 #endif
-    /* Cell settings are confirmed; the driver applies 4.2V / 500mA.
+    /* User-selected cell settings: 4.2V / 240mA, terminating at 10% (24mA).
      * USB input starts at 100mA until source capability is checked below.
      */
     const struct sensor_value enabled = {.val1 = 1};

@@ -152,7 +152,7 @@ void diagnostics_startup(const struct monitor_diagnostic_status *status)
     usb_print("[config] sample_interval_ms=%u report_interval_ms=%u uart=115200_8N1 sensor_init_rc=%d status_rgb_init_rc=%d\r\n",
               sampling_interval_ms(), DIAGNOSTICS_REPORT_INTERVAL_MS,
               status->sensor_init_error, status->status_rgb_init_error);
-    usb_print("[config] charger=4200mV_500mA ntc=none fuel_gauge=disabled epaper=deferred ble=deferred\r\n");
+    usb_print("[config] charger=4200mV_240mA termination=10percent_24mA ntc=none fuel_gauge=disabled epaper=deferred ble=deferred\r\n");
     usb_print("[io] unused_mcu=disconnected links=pull_up init_rc=%d pmic_idle_rc=%d buck1=off ldsw1=off epaper_supply=off\r\n",
               status->board_io_init_error, status->power_idle_init_error);
     usb_print("[config] battery_low_mV=%d critical_mV=%d normal_mV=%d check_ms=%u\r\n",

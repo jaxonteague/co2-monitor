@@ -36,7 +36,8 @@ BUSY P0.19. SPI starts at 1 MHz. No MISO is assigned.
 Display full refresh uses controller OTP settings; the exact panel waveform
 and appearance must be checked on hardware. Partial refresh is not enabled.
 
-The charger is enabled at 4.2V with a user-selected 500mA limit (about 0.42C of 1200mAh),
+The charger is enabled at 4.2V with a user-selected 240mA limit (about 0.20C of 1200mAh)
+and minimum 10% termination current (24mA),
 with USB input limits adapted to source capability. BUCK2 supplies 3.0V. No NTC is fitted.
 No model-based fuel gauging is used; only an uncalibrated voltage estimate.
 PMIC GPIO0 drives the IRQ connection to P0.30 for VBUS and charger events.
