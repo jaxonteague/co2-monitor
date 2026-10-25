@@ -13,21 +13,32 @@ Zephyr's clockwise convention). Logical layout coordinates remain unchanged.
 No Arduino display library, LVGL, full-screen background asset or floating-point
 formatting is required. Coordinates and font heights are in `src/epaper_layout.h`.
 
-The screen contains a centered title, large CO2 reading, temperature,
-humidity and a battery percentage. The percentage remains approximate even
+The screen is borderless, with no title. It contains a large CO2 reading,
+smaller `ppm CO2` label, large stacked temperature/humidity values, and a larger
+battery/CO2-status footer. The percentage remains approximate even
 though the screen does not include a tilde. Missing values use
-dashes. The footer can show LOW, CRIT, STALE or RANGE. Battery voltage percentage remains
+dashes. The footer normally shows GOOD, FAIR or POOR; LOW, CRIT, STALE or RANGE
+take priority when applicable. Battery voltage percentage remains
 uncalibrated and can be biased by charging; it is not a calibrated fuel gauge.
 
-The outer border, divider lines and fixed labels are drawn procedurally by
-`draw_frame()`. Live values are then drawn into the same framebuffer. CFB holds
+Fixed unit labels are drawn by `draw_labels()`, with no stored background.
+Live values are then drawn into the same framebuffer. CFB holds
 one 5,000-byte pixel buffer in RAM, allocated from the 6 KiB configured heap;
 the heap is included in the build's reported RAM allocation. Fonts live in flash.
-The CO2 font uses one fixed 48x80 cell size (77 visible scaled rows and three
-packing rows); four digits fit in 192 pixels. Values outside 0..9999 show dashes
+The CO2 font uses one fixed 48x88 cell size; four digits fit in 192 pixels.
+Values outside 0..9999 show dashes
 and RANGE rather than wrapping or silently clipping; UART still reports the value.
-Temperature/humidity numbers use the 15x24 font, with separate 10x16 unit labels.
-Humidity is right-aligned with room for `100.0%`. USB text is not displayed.
+Temperature/humidity numbers use a generated 24x40 font, with separate 15x24
+unit labels. Both are right-aligned with room for `-40.0 C` and `100.0%RH`.
+The footer uses a generated 13x24 font. USB text is not displayed.
+
+Initial CO2 bands are GOOD below 1000 ppm, FAIR from 1000 through 1499 ppm,
+and POOR at 1500 ppm or above. A latched FAIR returns to GOOD below 950 ppm;
+POOR returns to a lower band below 1450 ppm. This 50 ppm hysteresis prevents
+threshold chatter. Invalid/stale readings show their diagnostic label instead.
+These labels indicate CO2/ventilation, not overall air quality or a safety rating.
+Thresholds are named constants in `epaper_layout.h`. Classification uses existing
+display updates and introduces no additional sampling, refresh or wake timer.
 
 ## Bring-up
 
@@ -92,8 +103,9 @@ python tools/preview_epaper.py --sdk C:/ncs/v3.4.1/zephyr
 ```
 
 To regenerate `src/epaper_font.c` as well as the preview after an approved
-digit-size change, add `--generate-font`. This produces a 6,240-byte constant
-glyph table for ASCII `-` through `9`, registered with CFB. The digit bitmap is
+font-size change, add `--generate-font`. This produces 10,725 bytes of constant
+glyph data for CO2/environment digits and footer text, registered with CFB.
+The digit bitmap is
 nearest-neighbour scaled from Zephyr's default font to match the approved preview.
 
 For custom artwork, a monochrome bitmap becomes a `static const uint8_t[]`

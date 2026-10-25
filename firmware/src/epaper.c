@@ -23,9 +23,13 @@ static const struct device *const dbi = DEVICE_DT_GET(DT_NODELABEL(epaper_bus));
 static const struct gpio_dt_spec busy = GPIO_DT_SPEC_GET(DT_NODELABEL(epaper), busy_gpios);
 static bool initialized;
 static uint8_t text_font;
+static uint8_t unit_font;
 static uint8_t environment_font;
+static uint8_t footer_font;
 static uint8_t value_font;
 static int64_t last_refresh = -1;
+static enum { CO2_GOOD, CO2_FAIR, CO2_POOR } co2_band;
+static bool co2_band_valid;
 
 /**
  * @brief Initialize a deferred device once, accepting an already-ready dependency.
@@ -38,17 +42,19 @@ static int init_device(const struct device *dev)
 }
 
 /**
- * @brief Locate a CFB font by height instead of depending on linker font order.
+ * @brief Locate a CFB font by cell size instead of depending on linker font order.
+ * @param width Desired width in pixels.
  * @param height Desired height in pixels.
  * @param index Output font index.
  * @return 0 if found, or -ENOENT.
  */
-static int find_font(uint8_t height, uint8_t *index)
+static int find_font(uint8_t width, uint8_t height, uint8_t *index)
 {
     int count = cfb_get_numof_fonts(panel);
     for (int i = 0; i < count; i++) {
-        uint8_t font_height;
-        if (cfb_get_font_size(panel, i, NULL, &font_height) == 0 && font_height == height) {
+        uint8_t font_width, font_height;
+        if (cfb_get_font_size(panel, i, &font_width, &font_height) == 0 &&
+            font_width == width && font_height == height) {
             *index = i;
             return 0;
         }
@@ -94,9 +100,13 @@ int epaper_init(void)
     }
     ret = cfb_framebuffer_init(panel);
     if (ret != 0) { return ret; }
-    ret = find_font(EPAPER_TEXT_HEIGHT, &text_font);
-    if (ret == 0) { ret = find_font(EPAPER_ENVIRONMENT_HEIGHT, &environment_font); }
-    if (ret == 0) { ret = find_font(EPAPER_VALUE_HEIGHT, &value_font); }
+    ret = find_font(EPAPER_TEXT_CELL_WIDTH, EPAPER_TEXT_HEIGHT, &text_font);
+    if (ret == 0) { ret = find_font(EPAPER_UNIT_CELL_WIDTH, EPAPER_UNIT_HEIGHT, &unit_font); }
+    if (ret == 0) {
+        ret = find_font(EPAPER_ENVIRONMENT_CELL_WIDTH, EPAPER_ENVIRONMENT_HEIGHT, &environment_font);
+    }
+    if (ret == 0) { ret = find_font(EPAPER_FOOTER_CELL_WIDTH, EPAPER_FOOTER_HEIGHT, &footer_font); }
+    if (ret == 0) { ret = find_font(EPAPER_VALUE_CELL_WIDTH, EPAPER_VALUE_HEIGHT, &value_font); }
     if (ret != 0) {
         cfb_framebuffer_deinit(panel);
         return ret;
@@ -126,23 +136,45 @@ static int draw_text(const char *text, uint8_t font, int16_t x, int16_t y)
 }
 
 /**
- * @brief Draw the fixed screen frame from shapes and labels, without a background bitmap.
+ * @brief Draw fixed unit labels without a border or title.
  * @return 0 on success, or a negative drawing error.
  */
-static int draw_frame(void)
+static int draw_labels(void)
 {
-    const struct cfb_position top_left = {1, 1};
-    const struct cfb_position bottom_right = {198, 198};
-    const struct cfb_position header_left = {1, EPAPER_HEADER_LINE_Y};
-    const struct cfb_position header_right = {198, EPAPER_HEADER_LINE_Y};
-    const struct cfb_position footer_left = {1, EPAPER_FOOTER_LINE_Y};
-    const struct cfb_position footer_right = {198, EPAPER_FOOTER_LINE_Y};
-    int ret = cfb_draw_rect(panel, &top_left, &bottom_right);
-    if (ret == 0) { ret = cfb_draw_line(panel, &header_left, &header_right); }
-    if (ret == 0) { ret = cfb_draw_line(panel, &footer_left, &footer_right); }
-    if (ret == 0) { ret = draw_text("CO2 MONITOR", text_font, -1, EPAPER_HEADER_Y); }
-    if (ret == 0) { ret = draw_text("ppm CO2", text_font, -1, EPAPER_UNIT_Y); }
+    int ret = draw_text("ppm CO2", text_font, -1, EPAPER_UNIT_Y);
+    if (ret == 0) {
+        ret = draw_text("C", unit_font, EPAPER_ENVIRONMENT_UNIT_X, EPAPER_TEMPERATURE_UNIT_Y);
+    }
+    if (ret == 0) {
+        ret = draw_text("%RH", unit_font, EPAPER_ENVIRONMENT_UNIT_X, EPAPER_HUMIDITY_UNIT_Y);
+    }
     return ret;
+}
+
+/**
+ * @brief Classify valid CO2 readings, with hysteresis when returning to a lower band.
+ * @param ppm Current CO2 concentration; call only with a valid, fresh reading.
+ * @return GOOD, FAIR or POOR; this is a CO2 ventilation indicator, not an overall AQ rating.
+ */
+static const char *co2_label(int32_t ppm)
+{
+    if (!co2_band_valid) {
+        co2_band = ppm >= EPAPER_CO2_POOR_PPM ? CO2_POOR :
+                   ppm >= EPAPER_CO2_FAIR_PPM ? CO2_FAIR : CO2_GOOD;
+        co2_band_valid = true;
+    } else if (ppm >= EPAPER_CO2_POOR_PPM) {
+        co2_band = CO2_POOR;
+    } else if (co2_band == CO2_POOR &&
+               ppm >= EPAPER_CO2_POOR_PPM - EPAPER_CO2_HYSTERESIS_PPM) {
+        /* Retain POOR until below the return threshold. */
+    } else if (ppm >= EPAPER_CO2_FAIR_PPM) {
+        co2_band = CO2_FAIR;
+    } else if (ppm < EPAPER_CO2_FAIR_PPM - EPAPER_CO2_HYSTERESIS_PPM) {
+        co2_band = CO2_GOOD;
+    } else if (co2_band == CO2_POOR) {
+        co2_band = CO2_FAIR;
+    }
+    return co2_band == CO2_GOOD ? "GOOD" : co2_band == CO2_FAIR ? "FAIR" : "POOR";
 }
 
 /**
@@ -172,7 +204,7 @@ int epaper_update(const struct monitor_reading *reading, const struct battery_st
     int64_t now = k_uptime_get();
     if (last_refresh >= 0 && now - last_refresh < EPAPER_MIN_REFRESH_MS) { return -EAGAIN; }
     int ret = cfb_framebuffer_clear(panel, false);
-    if (ret == 0) { ret = draw_frame(); }
+    if (ret == 0) { ret = draw_labels(); }
     char text[24];
     bool co2_out_of_range = reading->valid && (reading->co2_ppm < 0 || reading->co2_ppm > 9999);
     if (reading->valid && !co2_out_of_range) {
@@ -183,29 +215,27 @@ int epaper_update(const struct monitor_reading *reading, const struct battery_st
     if (reading->valid) {
         format_tenths(text, sizeof(text), reading->temperature_millic);
     } else { snprintf(text, sizeof(text), "--.-"); }
-    if (ret == 0) { ret = draw_text(text, environment_font, EPAPER_MARGIN, EPAPER_ENVIRONMENT_Y); }
-    int16_t temperature_unit_x = MIN(EPAPER_TEMPERATURE_UNIT_MAX_X,
-        EPAPER_MARGIN + strlen(text) * EPAPER_ENVIRONMENT_CELL_WIDTH + 6);
+    int16_t temperature_x = EPAPER_ENVIRONMENT_RIGHT - strlen(text) * EPAPER_ENVIRONMENT_CELL_WIDTH;
     if (ret == 0) {
-        ret = draw_text("C", text_font, temperature_unit_x, EPAPER_ENVIRONMENT_UNIT_Y);
+        ret = draw_text(text, environment_font, temperature_x, EPAPER_TEMPERATURE_Y);
     }
     if (reading->valid) {
         format_tenths(text, sizeof(text), reading->humidity_millipercent);
     } else { snprintf(text, sizeof(text), "--.-"); }
-    int16_t humidity_x = EPAPER_HUMIDITY_RIGHT - strlen(text) * EPAPER_ENVIRONMENT_CELL_WIDTH;
-    if (ret == 0) { ret = draw_text(text, environment_font, humidity_x, EPAPER_ENVIRONMENT_Y); }
+    int16_t humidity_x = EPAPER_ENVIRONMENT_RIGHT - strlen(text) * EPAPER_ENVIRONMENT_CELL_WIDTH;
     if (ret == 0) {
-        ret = draw_text("%", text_font, EPAPER_HUMIDITY_UNIT_X, EPAPER_ENVIRONMENT_UNIT_Y);
+        ret = draw_text(text, environment_font, humidity_x, EPAPER_HUMIDITY_Y);
     }
     if (battery->rough_percent_valid) {
         snprintf(text, sizeof(text), "BAT %u%%", battery->rough_percent);
     } else { snprintf(text, sizeof(text), "BAT --%%"); }
-    if (ret == 0) { ret = draw_text(text, text_font, EPAPER_MARGIN, EPAPER_FOOTER_Y); }
+    if (ret == 0) { ret = draw_text(text, footer_font, EPAPER_FOOTER_X, EPAPER_FOOTER_Y); }
     bool stale = !reading->valid || now - reading->timestamp_ms > 2LL * sampling_interval_ms();
     const char *note = battery->level == BATTERY_CRITICAL ? "CRIT" :
                        battery->level == BATTERY_LOW ? "LOW" : co2_out_of_range ? "RANGE" :
-                       stale ? "STALE" : "";
-    if (ret == 0) { ret = draw_text(note, text_font, EPAPER_NOTE_X, EPAPER_FOOTER_Y); }
+                       stale ? "STALE" : co2_label(reading->co2_ppm);
+    int16_t note_x = EPAPER_FOOTER_RIGHT - strlen(note) * EPAPER_FOOTER_CELL_WIDTH;
+    if (ret == 0) { ret = draw_text(note, footer_font, note_x, EPAPER_FOOTER_Y); }
     if (ret != 0) { return ret; }
     /* Use OTP full-refresh waveforms. No partial profile is enabled. */
     last_refresh = now;
