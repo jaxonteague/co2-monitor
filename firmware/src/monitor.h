@@ -364,7 +364,7 @@ int power_read(struct battery_status *battery);
 int power_usb_present(bool *present);
 
 /**
- * @brief Estimate uncalibrated charge percentage linearly from battery voltage, clamped to 0..100.
+ * @brief Estimate charge using a generic voltage lookup curve with integer interpolation.
  *
  * @param voltage_mv Battery terminal voltage in millivolts.
  *

@@ -15,6 +15,7 @@
 #include <zephyr/drivers/mfd/npm13xx.h>
 #include <zephyr/dt-bindings/gpio/nordic-npm13xx-gpio.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/util.h>
 
 /* The PMIC's 7-bit I2C device address comes from the pmic devicetree node.
  * These constants identify register blocks and offsets inside that device.
@@ -29,6 +30,40 @@
 #define NPM1300_LOAD_SWITCH2_CLEAR 0x03U
 #define NPM1300_POWER_FAIL_BASE 0x09U
 #define NPM1300_POWER_FAIL_CONFIG 0x00U
+
+/* Generic rested-cell OCV approximation, not a profile for the fitted INR14500-120.
+ * Intermediate points: Analog Devices, "Characterizing a Lithium-Ion (Li+) Cell
+ * for Use with an Open-Circuit-Voltage (OCV) Based Fuel Gauge", Table 1, rounded
+ * to millivolts. Endpoints retain this application's 3.3V empty / 4.2V full range.
+ * https://www.analog.com/en/resources/design-notes/characterizing-a-lithiumion-li-cell-for-use-with-an-opencircuitvoltage-ocv-based-fuel-gauge.html
+ * Only the displayed estimate uses this table; charger/protection settings do not.
+ */
+static const struct battery_voltage_point {
+    uint16_t voltage_mv;
+    uint8_t percent;
+} battery_voltage_curve[] = {
+    {3300,   0},
+    {3675,   5},
+    {3687,  10},
+    {3710,  15},
+    {3741,  20},
+    {3762,  25},
+    {3775,  30},
+    {3784,  35},
+    {3793,  40},
+    {3806,  45},
+    {3821,  50},
+    {3841,  55},
+    {3884,  60},
+    {3918,  65},
+    {3945,  70},
+    {3975,  75},
+    {4008,  80},
+    {4045,  85},
+    {4086,  90},
+    {4129,  95},
+    {4200, 100},
+};
 
 static atomic_t power_events;
 #if defined(CONFIG_REGULATOR_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(epaper_supply), okay)
@@ -227,7 +262,7 @@ static int power_setup_error = -ENODEV;
 #endif
 
 /**
- * @brief Estimate uncalibrated charge percentage linearly from battery voltage, clamped to 0..100.
+ * @brief Estimate charge using a generic voltage lookup curve with integer interpolation.
  *
  * @param voltage_mv Battery terminal voltage in millivolts.
  *
@@ -235,12 +270,19 @@ static int power_setup_error = -ENODEV;
  */
 uint8_t power_battery_rough_percent(int32_t voltage_mv)
 {
-    /* Uncalibrated linear 3.3V..4.2V estimate, never used for charge control.
-     * Load, temperature, ageing and charging affect the terminal voltage.
-     */
-    if (voltage_mv <= 3300) { return 0; }
-    if (voltage_mv >= 4200) { return 100; }
-    return (uint8_t)((voltage_mv - 3300) * 100 / 900);
+    const size_t last = ARRAY_SIZE(battery_voltage_curve) - 1;
+    if (voltage_mv <= battery_voltage_curve[0].voltage_mv) { return 0; }
+    if (voltage_mv >= battery_voltage_curve[last].voltage_mv) { return 100; }
+    for (size_t i = 1; i <= last; i++) {
+        const struct battery_voltage_point *lower = &battery_voltage_curve[i - 1];
+        const struct battery_voltage_point *upper = &battery_voltage_curve[i];
+        if (voltage_mv <= upper->voltage_mv) {
+            int32_t rise = (voltage_mv - lower->voltage_mv) *
+                           (upper->percent - lower->percent);
+            return lower->percent + rise / (upper->voltage_mv - lower->voltage_mv);
+        }
+    }
+    return 100;
 }
 
 /**

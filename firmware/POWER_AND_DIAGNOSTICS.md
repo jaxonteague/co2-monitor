@@ -116,16 +116,28 @@ These modes are applied during firmware startup and require hardware validation.
 ## Approximate percentage
 
 No Nordic fuel-gauge library or battery model is used. Battery millivolts are
-converted linearly between 3300 mV (0%) and 4200 mV (100%), clamped at the ends.
-For example, 3750 mV produces 50%. The endpoints are adjustable development
-assumptions, not measured calibration of this cell. Percentage is marked invalid
+converted using `battery_voltage_curve` at the top of `src/power.c`. Its 21 points
+form a generic nonlinear Li-ion voltage/charge curve. Values between points are
+linearly interpolated with integer arithmetic, rounded down to whole percentages.
+Below 3300 mV the result is 0%; at/above 4200 mV it is 100%.
+
+Intermediate points come from the typical-cell OCV data in
+[Analog Devices Table 1](https://www.analog.com/en/resources/design-notes/characterizing-a-lithiumion-li-cell-for-use-with-an-opencircuitvoltage-ocv-based-fuel-gauge.html),
+rounded to millivolts. The end points are adapted to the application's existing
+3.3..4.2 V display range. This is not characterization of the fitted PYTES
+INR14500-120: the supplied manufacturer sheets have no discharge/OCV capacity
+curve, and a generic curve is not guaranteed to improve its actual accuracy.
+
+Examples: 3700 mV gives 12%, 3821 mV gives 50%, 3900 mV gives 62%, and 4008 mV
+gives 80%. The endpoints remain development assumptions, not measured calibration.
+Percentage is marked invalid
 outside 2500..4450 mV. That range does not implement battery detection; nPM1300
 can report voltage even with the cell removed.
 
 This estimate is especially biased during charging or load transients. The
 UART explicitly labels it uncalibrated. Never use it to choose charge voltage,
-set charge current, or replace hardware battery protection. Display code can
-consume voltage/percentage validity flags when its layout is implemented.
+set charge current, or replace hardware battery protection. Both UART and epaper
+use this estimate; battery policy continues to use its separate voltage thresholds.
 
 ## Recovery, low battery and watchdog
 
