@@ -58,8 +58,9 @@ and a diagnostic report can both refresh power in the same loop.
 The sensor schedule uses RTC deadlines and semaphore wake-ups from UART/PMIC
 events, plus blocking conversion time. Epaper SPI/DBI/panel initialization is
 deferred until `display`; full refreshes then follow sample attempts, manual
-display requests, and USB/battery-level changes, with a 30-second minimum gap.
-No display wake timer is added. See `EPAPER.md` for power and validation limits.
+display requests, with a 30-second minimum gap. USB events and battery changes
+do not independently refresh the panel. During JP4 commissioning, refreshes are
+limited to five-minute spacing; a pending refresh can add a display deadline. See `EPAPER.md` for power and validation limits.
 
 Illustrative output (values are examples, not hardware measurements):
 
@@ -70,7 +71,7 @@ Illustrative output (values are examples, not hardware measurements):
 [sensor] measurement_ms=507 sleep_attempted=1 sleep_command=ok
 [sensor] co2_ppm=612 temperature_mC=24300 humidity_milli_pct=48200 age_ms=4493 stale=0
 [battery] voltage_mV=3980 rough_pct=75 estimate_valid=1 uncalibrated=1 usb_bias_possible=1
-[pmic] state=constant_current status=0x08 error=0x00 supplement=0 charge_target_mA=500
+[pmic] state=constant_current status=0x08 error=0x00 supplement=0 charge_target_mA=240
 ```
 
 Charger decoding follows Nordic's `BCHGCHARGESTATUS` and `BCHGERRREASON`
@@ -139,7 +140,7 @@ UART explicitly labels it uncalibrated. Never use it to choose charge voltage,
 set charge current, or replace hardware battery protection. Both UART and epaper
 use this estimate; battery policy continues to use its separate voltage thresholds.
 
-## Recovery, low battery and watchdog
+## Recovery, critical battery and watchdog
 
 Recoverable measurement or sleep failures schedule up to two retries, at least
 five seconds apart. Each retry attempts I2C bus recovery and wake/sleep
@@ -156,7 +157,7 @@ return does not itself prove the sensor has recovered; the measurement does.
 Without USB, battery voltage and policy are checked whenever the application
 processes an existing wake: normally before each scheduled sample (five minutes
 by default), or on a sensor retry or PMIC event. There is no independent battery
-check deadline, including in the low state. Brief RTC bookkeeping interrupts
+check deadline. Brief RTC bookkeeping interrupts
 do not themselves run an application battery check. With USB connected, policy
 checks remain every 30 seconds, with voltage also refreshed for UART reports.
 
@@ -167,11 +168,10 @@ checks, rather than requesting a second wake after 30 seconds:
 
 | Condition, without USB | Action |
 |---|---|
-| At or below 3400 mV | Latch a low-battery warning; sampling interval stays unchanged |
 | At or below 3200 mV on two consecutive valid checks | Pause sensor sampling and recovery; attempt sensor sleep |
-| At or above 3500 mV | Clear low/critical state and resume sampling |
+| At or above 3500 mV | Clear critical pause and resume sampling |
 | USB detected | Resume sampling using USB power regardless of battery voltage |
-| Invalid/failed voltage read | Clear pending confirmation count; retain any existing warning/critical state |
+| Invalid/failed voltage read | Clear pending confirmation count; retain any existing critical pause |
 
 Thresholds are adjustable constants in `src/monitor.h`, chosen as initial
 development values, not calibrated cell limits. No percentage or fuel-gauge
@@ -180,17 +180,15 @@ hardware battery cutoff: MCU, PMIC and sensor supplies remain on, with USB inter
 and battery checks continuing. Battery protection must still be provided by the
 hardware/cell. D6 keeps built-in charger/error behaviour; D7 stays off.
 
-Battery state and thresholds use matching names: `BATTERY_NORMAL` /
-`BATTERY_NORMAL_MV` (3500 mV recovery), `BATTERY_LOW` / `BATTERY_LOW_MV`
-(3400 mV entry), and `BATTERY_CRITICAL` / `BATTERY_CRITICAL_MV` (3200 mV,
-two consecutive checks). Normal is a recovery threshold, so the 3400–3500 mV
-band retains the previous state instead of toggling between normal and low.
-One `battery_status` struct holds fresh PMIC readings plus the persistent level,
-critical-check count and validity of the last policy voltage check. `power_read()`
-preserves those policy fields while refreshing measurements. UART-only refreshes
-therefore cannot erase a latched low/critical state or advance confirmation.
-On USB insertion critical state is cleared before the UART report, so the current
-policy report can be normal even if sampling had paused while on battery.
+The old normal/low/critical display states have been removed. Epaper always
+shows the voltage-derived percentage; the CO2 quality label is independent of
+battery voltage. Sampling protection uses only `BATTERY_CRITICAL_MV` (3200 mV)
+and `BATTERY_RECOVERY_MV` (3500 mV), with two consecutive critical checks.
+`power_battery_update()` in `power.c` applies this policy. One `battery_status`
+struct holds fresh readings, a critical-pause flag and its confirmation count.
+`power_read()` preserves the pause/count while refreshing measurements, so
+UART-only refreshes cannot clear a pause or advance confirmation. USB insertion
+clears the pause before reporting and resumes sensor sampling.
 
 The nRF52832 hardware watchdog times out after 630 seconds (10.5 minutes) without a feed and
 resets the MCU. Only the completed main-loop iteration feeds it; an ISR/background

@@ -1,7 +1,7 @@
 /**
  * @file power.c
  * @brief Configure the nPM1300 charger and wake signals, read battery and USB status, and
- * provide a rough voltage-based charge estimate.
+ * provide a rough voltage-based charge estimate and critical-voltage sampling protection.
  */
 
 #include "monitor.h"
@@ -66,14 +66,11 @@ static const struct battery_voltage_point {
 };
 
 static atomic_t power_events;
-#if defined(CONFIG_REGULATOR_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(epaper_supply), okay)
 static const struct device *const epaper_supply = DEVICE_DT_GET(DT_NODELABEL(epaper_supply));
 static const struct device *const unused_buck = DEVICE_DT_GET(DT_NODELABEL(unused_buck1));
 static const struct device *const unused_ldsw = DEVICE_DT_GET(DT_NODELABEL(unused_ldsw1));
 static bool epaper_supply_enabled;
 static bool idle_power_ready;
-#endif
-#if defined(CONFIG_MFD_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(pmic), okay)
 static const struct device *const pmic = DEVICE_DT_GET(DT_NODELABEL(pmic));
 static const struct device *const pmic_gpio = DEVICE_DT_GET(DT_NODELABEL(pmic_gpio));
 static const struct gpio_dt_spec warning_pin = GPIO_DT_SPEC_GET(DT_NODELABEL(monitor_signals), plw_gpios);
@@ -146,7 +143,6 @@ static int setup_power_warning(void)
     warning_ready = ret == 0;
     return ret;
 }
-#endif
 
 /**
  * @brief Keep unused supplies off and eliminate floating PMIC GPIO3/4 inputs.
@@ -154,7 +150,6 @@ static int setup_power_warning(void)
  */
 int power_idle_init(void)
 {
-#if defined(CONFIG_REGULATOR_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(epaper_supply), okay)
     if (!device_is_ready(pmic) || !device_is_ready(pmic_gpio) ||
         !device_is_ready(unused_buck) || !device_is_ready(unused_ldsw) ||
         !device_is_ready(epaper_supply)) { return -ENODEV; }
@@ -179,9 +174,6 @@ int power_idle_init(void)
     epaper_supply_enabled = false;
     idle_power_ready = first_error == 0;
     return first_error;
-#else
-    return -ENOTSUP;
-#endif
 }
 
 /**
@@ -191,16 +183,11 @@ int power_idle_init(void)
  */
 int epaper_power_set(bool enabled)
 {
-#if defined(CONFIG_REGULATOR_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(epaper_supply), okay)
     if (!idle_power_ready) { return -ENODEV; }
     if (enabled == epaper_supply_enabled) { return 0; }
     int ret = enabled ? regulator_enable(epaper_supply) : regulator_disable(epaper_supply);
     if (ret == 0) { epaper_supply_enabled = enabled; }
     return ret;
-#else
-    ARG_UNUSED(enabled);
-    return -ENOTSUP;
-#endif
 }
 
 /**
@@ -214,8 +201,7 @@ int epaper_power_set(bool enabled)
 int power_interrupts_init(int *warning_error)
 {
     if (warning_error == NULL) { return -EINVAL; }
-    *warning_error = -ENOTSUP;
-#if defined(CONFIG_MFD_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(pmic), okay)
+    *warning_error = -ENODEV;
     if (!device_is_ready(pmic)) { return -ENODEV; }
     *warning_error = setup_power_warning();
     /* MFD init sets GPIO0 mode to IRQ; clear its default weak pulls. */
@@ -227,9 +213,6 @@ int power_interrupts_init(int *warning_error)
         BIT(NPM13XX_EVENT_VBUS_DETECTED) | BIT(NPM13XX_EVENT_VBUS_REMOVED) |
         BIT(NPM13XX_EVENT_CHG_COMPLETED) | BIT(NPM13XX_EVENT_CHG_ERROR));
     return mfd_npm13xx_add_callback(pmic, &pmic_callback);
-#else
-    return -ENOTSUP;
-#endif
 }
 
 /**
@@ -249,17 +232,11 @@ uint32_t power_take_events(void)
  */
 bool power_warning_active(void)
 {
-#if defined(CONFIG_MFD_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(pmic), okay)
     return warning_ready && gpio_pin_get_dt(&warning_pin) > 0;
-#else
-    return false;
-#endif
 }
 
-#if defined(CONFIG_NPM13XX_CHARGER) && DT_NODE_HAS_STATUS(DT_NODELABEL(charger), okay)
 static const struct device *const charger = DEVICE_DT_GET(DT_NODELABEL(charger));
 static int power_setup_error = -ENODEV;
-#endif
 
 /**
  * @brief Estimate charge using a generic voltage lookup curve with integer interpolation.
@@ -292,15 +269,12 @@ uint8_t power_battery_rough_percent(int32_t voltage_mv)
  */
 int power_init(void)
 {
-#if defined(CONFIG_NPM13XX_CHARGER) && DT_NODE_HAS_STATUS(DT_NODELABEL(charger), okay)
     if (!device_is_ready(charger)) { return -ENODEV; }
-#if defined(CONFIG_LED_NPM13XX) && DT_NODE_HAS_STATUS(DT_NODELABEL(pmic_leds), okay)
     const struct device *const leds = DEVICE_DT_GET(DT_NODELABEL(pmic_leds));
     if (!device_is_ready(leds)) { return -ENODEV; }
     /* Clear blue even after an MCU-only reset; green/red stay PMIC-controlled. */
     power_setup_error = led_off(leds, 0);
     if (power_setup_error != 0) { return power_setup_error; }
-#endif
     /* User-selected cell settings: 4.2V / 240mA, terminating at 10% (24mA).
      * USB input starts at 100mA until source capability is checked below.
      */
@@ -308,9 +282,6 @@ int power_init(void)
     power_setup_error = sensor_attr_set(charger, SENSOR_CHAN_GAUGE_DESIRED_CHARGING_CURRENT,
                                         SENSOR_ATTR_CONFIGURATION, &enabled);
     return power_setup_error;
-#else
-    return -ENOTSUP;
-#endif
 }
 
 /**
@@ -324,7 +295,6 @@ int power_usb_present(bool *present)
 {
     if (present == NULL) { return -EINVAL; }
     *present = false;
-#if defined(CONFIG_NPM13XX_CHARGER) && DT_NODE_HAS_STATUS(DT_NODELABEL(charger), okay)
     struct sensor_value value;
     if (!device_is_ready(charger)) { return -ENODEV; }
     int ret = sensor_attr_get(charger,
@@ -332,9 +302,6 @@ int power_usb_present(bool *present)
         (enum sensor_attribute)SENSOR_ATTR_NPM13XX_CHARGER_VBUS_PRESENT, &value);
     if (ret == 0) { *present = value.val1 != 0; }
     return ret;
-#else
-    return -ENOTSUP;
-#endif
 }
 
 /**
@@ -351,7 +318,6 @@ static int read_measurements(struct battery_status *battery)
     int ret = power_usb_present(&battery->usb_present);
     battery->usb_valid = ret == 0;
     if (ret != 0) { return ret; }
-#if defined(CONFIG_NPM13XX_CHARGER) && DT_NODE_HAS_STATUS(DT_NODELABEL(charger), okay)
     if (power_setup_error != 0) { return power_setup_error; }
     struct sensor_value value;
     /* Respect the PMIC's USB-C CC detection: default sources get 500mA;
@@ -389,9 +355,6 @@ static int read_measurements(struct battery_status *battery)
     battery->charger_status_valid = true;
     /* Expose raw status rather than guessing hardware bit fields. */
     return 0;
-#else
-    return -ENOTSUP;
-#endif
 }
 
 /**
@@ -406,12 +369,39 @@ int power_read(struct battery_status *battery)
      * read failures. A failed read never silently leaves an old voltage valid.
      */
     *battery = (struct battery_status){
-        .level = battery->level,
+        .critical = battery->critical,
         .critical_readings = battery->critical_readings,
-        .policy_voltage_valid = battery->policy_voltage_valid,
         .read_failures = battery->read_failures,
     };
     battery->read_error = read_measurements(battery);
     if (battery->read_error != 0) { battery->read_failures++; }
     return battery->read_error;
+}
+
+/**
+ * @brief Pause sampling after two fresh critical-voltage checks, with recovery hysteresis.
+ * @param battery Fresh measurements and persistent sampling protection state to update.
+ */
+void power_battery_update(struct battery_status *battery)
+{
+    if (battery->usb_valid && battery->usb_present) {
+        battery->critical = false;
+        battery->critical_readings = 0;
+        return;
+    }
+    if (!battery->voltage_valid || !battery->usb_valid ||
+        battery->voltage_mv <= 0 || battery->voltage_mv > 4450) {
+        battery->critical_readings = 0;
+        return; /* Failed reads cannot clear a latched pause. */
+    }
+    if (battery->voltage_mv >= BATTERY_RECOVERY_MV) {
+        battery->critical = false;
+        battery->critical_readings = 0;
+    } else if (!battery->critical) {
+        if (battery->voltage_mv <= BATTERY_CRITICAL_MV) {
+            if (++battery->critical_readings >= 2) { battery->critical = true; }
+        } else {
+            battery->critical_readings = 0;
+        }
+    }
 }

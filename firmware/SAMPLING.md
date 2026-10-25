@@ -28,7 +28,8 @@ sampling_set_interval_ms(10U * 60U * 1000U);
 uint32_t current_ms = sampling_interval_ms();
 ```
 
-The setter is atomic and returns 0 on success or -EINVAL outside 5000..600000 ms.
+The setter returns 0 on success, -EINVAL outside 5000..600000 ms, or -EBUSY
+during commissioning. Call it from the application thread.
 Rejected values leave the previous interval intact. This follows Sensirion's
 recommended 5..600 s single-shot interval for ASC. Longer idle periods need
 a deliberate calibration/conditioning policy before widening the range.
@@ -56,6 +57,43 @@ until USB is inserted or voltage recovers. See `POWER_AND_DIAGNOSTICS.md` for th
 thresholds, watchdog behaviour and MCU idle sleep details.
 
 ## Calibration and hardware validation
+
+### JP4 first-use commissioning
+
+With power removed, bridge **JP4 (LINK2, P0.26)**, then power the board from USB.
+JP4 is checked once at boot with the other links; its pull-up and input buffer
+are then disconnected. An open JP4 keeps normal single-shot operation.
+
+When fitted, JP4 selects a conditioning command (22 seconds execution plus two
+seconds settling), followed by **12 uninterrupted hours of continuous 1 Hz
+measurement inside the STCC4**. The MCU reads the latest result every five
+minutes and sleeps between application events. The display, once activated
+using `display`, refreshes at most once every five minutes. USB diagnostics
+continue every five seconds without taking extra sensor readings.
+
+`[commissioning]` reports JP4 selection, active/run_complete, elapsed/remaining
+seconds, restart count and the last mode/read error. `run_complete=1` means
+the timed run ended, not that accuracy or fresh-air exposure was verified.
+Sensirion requires fresh-air exposure at approximately 400 ppm afterward;
+use sheltered outdoor air away from breath/exhaust and avoid condensation.
+No forced recalibration or factory reset is performed.
+
+At the first scheduled read after 12 hours, firmware stops continuous mode,
+waits 1.2 seconds, and returns to normal single-shot/sleep operation. No extra
+one-second MCU wake timer is needed. The native driver's devicetree mode stays
+single-shot; commissioning uses explicit continuous commands and CRC-checked
+raw readout because this SDK driver has no runtime mode-switch API.
+
+While active, `sample` and interval changes are rejected, preserving the
+five-minute readout/display cadence. A sensor recovery restarts the full run
+conservatively. Critical battery pauses it; resumed operation starts a fresh
+12-hour timer. Supply-warning recovery also invalidates the previous timer.
+Use USB for commissioning. No completion flag is saved in MCU flash: a reset
+with JP4 still fitted starts another full run. Remove JP4 with power off after
+completion, then reboot for ordinary use. ASC state is retained in the sensor.
+
+Build validation cannot verify the 12-hour physical sensor run or accuracy;
+these require a hardware commissioning test and fresh-air exposure.
 
 The datasheet's single-shot accuracy conditions use a 10-second interval.
 Sparse sampling increases elapsed time for measurement-count-based warm-up

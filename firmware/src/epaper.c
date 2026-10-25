@@ -231,8 +231,7 @@ int epaper_update(const struct monitor_reading *reading, const struct battery_st
     } else { snprintf(text, sizeof(text), "BAT --%%"); }
     if (ret == 0) { ret = draw_text(text, footer_font, EPAPER_FOOTER_X, EPAPER_FOOTER_Y); }
     bool stale = !reading->valid || now - reading->timestamp_ms > 2LL * sampling_interval_ms();
-    const char *note = battery->level == BATTERY_CRITICAL ? "CRIT" :
-                       battery->level == BATTERY_LOW ? "LOW" : co2_out_of_range ? "RANGE" :
+    const char *note = co2_out_of_range ? "RANGE" :
                        stale ? "STALE" : co2_label(reading->co2_ppm);
     int16_t note_x = EPAPER_FOOTER_RIGHT - strlen(note) * EPAPER_FOOTER_CELL_WIDTH;
     if (ret == 0) { ret = draw_text(note, footer_font, note_x, EPAPER_FOOTER_Y); }

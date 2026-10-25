@@ -17,9 +17,30 @@
 #define MONITOR_SAMPLE_DEFAULT_MS (5U * 60U * 1000U)
 #define MONITOR_SAMPLE_MIN_MS 5000U
 #define MONITOR_SAMPLE_MAX_MS (10U * 60U * 1000U)
-/* Recovery threshold for returning to normal; keeps low/critical hysteresis. */
-#define BATTERY_NORMAL_MV 3500
-#define BATTERY_LOW_MV 3400
+#define SENSOR_COMMISSION_DURATION_MS (12U * 60U * 60U * 1000U)
+/* JP4 connects LINK2 / P0.26 to ground; links are sampled only at boot. */
+#define BOARD_LINK_COMMISSIONING (1U << 1)
+
+struct sensor_commission_status {
+    bool requested;
+    bool active;
+    bool complete; /* Timed run finished; fresh-air exposure is still required. */
+    uint32_t elapsed_ms;
+    uint32_t restarts;
+    int error;
+};
+
+/** @brief Return commissioning progress; called from the application thread. */
+struct sensor_commission_status sensor_commission_status(void);
+
+/**
+ * @brief Select JP4 commissioning at boot and start conditioning/continuous operation.
+ * @param enabled True only when the boot link read succeeded and JP4 was fitted.
+ * @return Zero on success, or a negative sensor/I2C error.
+ */
+int sensor_commission_start(bool enabled);
+/* Voltage-based sampling protection is independent of the displayed percentage. */
+#define BATTERY_RECOVERY_MV 3500
 #define BATTERY_CRITICAL_MV 3200
 /* USB-powered policy checks only; battery operation checks on existing wakes. */
 #define BATTERY_USB_POLICY_INTERVAL_MS 30000U
@@ -35,14 +56,13 @@
 uint32_t sampling_interval_ms(void);
 
 /**
- * @brief Validate and update the sampling interval, then wake the scheduler to recompute its
- * deadline.
+ * @brief Update the normal sampling interval; commissioning locks it to five minutes.
  *
  * @param requested_ms Requested interval in milliseconds within
  * MONITOR_SAMPLE_MIN_MS..MONITOR_SAMPLE_MAX_MS.
  *
- * @return 0 on success, or -EINVAL outside the allowed range; rejected values leave the interval
- * unchanged.
+ * @return 0 on success, -EBUSY during commissioning, or -EINVAL outside the allowed range.
+ * Rejected values leave the interval unchanged. Called from the application thread.
  * @note Changes are evaluated relative to the last sample start.
  */
 int sampling_set_interval_ms(uint32_t requested_ms);
@@ -54,12 +74,6 @@ struct monitor_reading {
     int32_t temperature_millic;
     int32_t humidity_millipercent;
     bool valid;
-};
-
-enum battery_level {
-    BATTERY_NORMAL,
-    BATTERY_LOW,
-    BATTERY_CRITICAL,
 };
 
 /* Fresh measurements and persistent policy state share one battery interface. */
@@ -74,15 +88,15 @@ struct battery_status {
     uint8_t rough_percent;
     bool rough_percent_valid;
     /* Preserved by power_read(); updated only at battery-policy checkpoints. */
-    enum battery_level level;
+    bool critical;
     uint8_t critical_readings;
-    bool policy_voltage_valid;
     int read_error;
     uint32_t read_failures;
 };
 
 /**
- * @brief Check STCC4 readiness and place it in sleep mode without resetting calibration.
+ * @brief Stop any commissioning run and put STCC4 to sleep without resetting ASC history.
+ * An unfinished JP4 run restarts on the next allowed reading.
  *
  * @return 0 on successful sleep setup, or a negative readiness, I2C, or unsupported error.
  */
@@ -148,11 +162,11 @@ struct monitor_diagnostic_status {
 };
 
 /**
- * @brief Update voltage warning and critical state with confirmation and recovery hysteresis.
+ * @brief Pause sampling after confirmed critical voltage; resume on USB or voltage recovery.
  *
  * @param battery Fresh measurements and persistent policy state to update; must not be null.
  */
-void battery_policy_update(struct battery_status *battery);
+void power_battery_update(struct battery_status *battery);
 
 /**
  * @brief Take a scheduled or recovery sample and update last-good readings and recovery counters.
@@ -241,8 +255,7 @@ void events_notify(void);
 void events_wait_until(int64_t deadline_ms);
 
 /**
- * @brief Wake STCC4, acquire CO2/temperature/humidity, and attempt sleep even after a
- * measurement failure.
+ * @brief Read commissioning data, or acquire a normal single shot followed by sleep.
  *
  * @param reading Output candidate sensor reading, cleared before acquisition; must not be null.
  * @param result Output for measurement timing and separate measurement/sleep errors; must not be
@@ -268,7 +281,7 @@ int epaper_init(void);
  * @param battery Latest battery and USB measurement snapshot.
  *
  * @return 0 on success, -EACCES before activation, -EAGAIN inside the minimum refresh
- * interval, or a negative drawing/driver error. No separate refresh wake timer is used.
+ * interval, or a negative drawing/driver error. Commissioning may schedule a pending refresh.
  */
 int epaper_update(const struct monitor_reading *reading,
                            const struct battery_status *battery);
@@ -282,14 +295,14 @@ int power_init(void);
 
 /**
  * @brief Disable unused PMIC outputs and put unconnected GPIO3/4 into fixed low states.
- * @return 0 on success, or the first PMIC/device error; -ENOTSUP without peripherals.
+ * @return 0 on success, or the first PMIC/device error.
  */
 int power_idle_init(void);
 
 /**
- * @brief Switch the future epaper LSOUT2 supply, initially off; call from the main thread.
+ * @brief Switch the epaper LSOUT2 supply, initially off; call from the main thread.
  * @param enabled true powers EINK_3V; false switches it off.
- * @return 0 on success, a driver error, or -ENOTSUP without peripherals.
+ * @return 0 on success or a negative driver/readiness error.
  */
 int epaper_power_set(bool enabled);
 

@@ -4,18 +4,17 @@
 - `app.c` / `app.h`: application coordinator, with separate functions for power
   warnings, USB changes, battery checks, due samples, UART reports and sleep deadlines.
 - `monitor.h`: shared readings with explicit validity flags and module APIs.
-- `sensors.c`: native STCC4 readout, including temperature/humidity from SHT41.
+- `sensors.c`: STCC4/SHT41 readout, sleep and JP4-selected 12-hour continuous commissioning.
 - `epaper.c`: manually activated SSD1681/CFB display, procedural frame and live values.
   `epaper_layout.h` holds editable coordinates and full-refresh timing.
   `epaper_font.c` stores the generated fixed-size CO2 digit font in flash.
   See `../EPAPER.md` for graphics design and initial hardware bring-up.
 - `power.c`: PMIC USB detection, battery voltage, rough percentage, charger status
-  and battery-read error/failure bookkeeping.
+  and confirmed critical-voltage sampling pause/recovery.
 - `diagnostics.c`: USB-gated UART reports, reset/configuration summary, decoded
   charger status/faults and interrupt-buffered commands.
 - `sampling.c`: runtime-adjustable five-minute sensor sampling interval, measurement
   attempts, last-good readings and bounded recovery bookkeeping.
-- `battery_policy.c`: voltage warning, confirmed critical pause and recovery hysteresis.
 - `watchdog.c`: 10.5-minute hardware watchdog, fed only from the main loop.
 - `events.c`: semaphore wake-up for PMIC and UART events or RTC deadlines.
 - `board_io.c`: disconnects unused MCU GPIOs, reads Link 1/2 once at boot and
@@ -31,8 +30,9 @@ All application code is C. No BLE implementation or configuration is included.
 A future communication module can consume `monitor_reading` without coupling
 the sensor driver to a radio stack.
 
-Unsupported/unimplemented functions return `-ENOTSUP`. Hardware failures return
-their driver error. A candidate reading is cleared before each fetch and marked
+Hardware failures return their driver error. The single hardware build requires
+the STCC4 and nPM1300 drivers; there is no sensorless fallback build.
+A candidate reading is cleared before each fetch and marked
 valid after all channels succeed. The main loop retains the previous good reading
 if a fetch fails and diagnostics mark it stale; sleep failures are tracked separately.
 

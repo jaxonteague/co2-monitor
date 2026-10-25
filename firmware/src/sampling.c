@@ -12,12 +12,13 @@
 static atomic_t interval_ms = ATOMIC_INIT(MONITOR_SAMPLE_DEFAULT_MS);
 
 /**
- * @brief Read the current runtime sampling interval atomically.
+ * @brief Return the readout interval, fixed at five minutes during commissioning.
  *
  * @return Current sampling interval in milliseconds.
  */
 uint32_t sampling_interval_ms(void)
 {
+    if (sensor_commission_status().active) { return MONITOR_SAMPLE_DEFAULT_MS; }
     return (uint32_t)atomic_get(&interval_ms);
 }
 
@@ -33,6 +34,7 @@ uint32_t sampling_interval_ms(void)
  */
 int sampling_set_interval_ms(uint32_t requested_ms)
 {
+    if (sensor_commission_status().active) { return -EBUSY; }
     /* Sensirion recommends 5..600 seconds for single-shot ASC operation.
      * Adaptive idle policy can call this API later, without radio dependencies.
      */

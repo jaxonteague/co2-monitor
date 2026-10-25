@@ -17,8 +17,8 @@ The screen is borderless, with no title. It contains a large CO2 reading,
 smaller `ppm CO2` label, large stacked temperature/humidity values, and a larger
 battery/CO2-status footer. The percentage remains approximate even
 though the screen does not include a tilde. Missing values use
-dashes. The footer normally shows GOOD, FAIR or POOR; LOW, CRIT, STALE or RANGE
-take priority when applicable. Battery voltage percentage remains
+dashes. The footer shows GOOD, FAIR or POOR; STALE or RANGE take priority
+when applicable. Battery percentage does not override the CO2 quality label. Battery voltage percentage remains
 uncalibrated and can be biased by charging; it is not a calibrated fuel gauge.
 
 Fixed unit labels are drawn by `draw_labels()`, with no stored background.
@@ -65,12 +65,14 @@ on BUSY internally without its own timeout; a wrong polarity or stuck BUSY can
 block initialization. Do not use repeated automatic retries for initial bring-up.
 The application additionally bounds its post-refresh BUSY wait to 15 seconds.
 
-After activation, sample attempts, USB/battery-level changes and `display`
-requests can refresh the image. UART's five-second reports do not refresh it.
+After activation, sample attempts and `display` requests can refresh the image.
+USB events and battery changes do not independently trigger refreshes. UART's five-second reports do not refresh it.
 The 30-second minimum full-refresh gap avoids fast refreshes during sensor
 retries or command testing. `update_rc=-11` means throttled, not a sensor fault;
 the skipped update waits for the next existing update trigger, with no extra timer.
 With normal sampling, the panel updates approximately every five minutes.
+JP4 commissioning also limits display refreshes to five-minute spacing and
+schedules a pending update if necessary; see `SAMPLING.md`.
 After reset, activation is manual again. No automatic boot display is enabled yet.
 
 For this first version, the display supply stays on after activation. The native

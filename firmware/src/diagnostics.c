@@ -159,9 +159,8 @@ void diagnostics_startup(const struct monitor_diagnostic_status *status)
               !!(board_io_links() & BIT(0)), !!(board_io_links() & BIT(1)));
     usb_print("[io] unused_mcu=disconnected init_rc=%d pmic_idle_rc=%d buck1=off ldsw1=off epaper_supply=manual\r\n",
               status->board_io_init_error, status->power_idle_init_error);
-    usb_print("[config] battery_low_mV=%d critical_mV=%d normal_mV=%d usb_policy_check_ms=%u battery_check=on_wake\r\n",
-              BATTERY_LOW_MV, BATTERY_CRITICAL_MV,
-              BATTERY_NORMAL_MV, BATTERY_USB_POLICY_INTERVAL_MS);
+    usb_print("[config] battery_critical_mV=%d recovery_mV=%d usb_policy_check_ms=%u battery_check=on_wake\r\n",
+              BATTERY_CRITICAL_MV, BATTERY_RECOVERY_MV, BATTERY_USB_POLICY_INTERVAL_MS);
     usb_print("[watchdog] timeout_ms=%u init_rc=%d pause_in_sleep=0 pause_on_debug_halt=1\r\n",
               MONITOR_WATCHDOG_TIMEOUT_MS, status->watchdog_init_error);
     usb_print("[sleep] mode=system_on_low_power lfclk=external_32768Hz usb_wake=pmic_irq irq_rc=%d plw_rc=%d\r\n",
@@ -210,16 +209,21 @@ void diagnostics_report(const struct monitor_reading *reading,
     usb_print("[sampling] interval_ms=%u next_ms=%lld attempts=%u samples_ok=%u samples_failed=%u\r\n",
               sampling_interval_ms(), (long long)next, status->attempts,
               status->samples_ok, status->samples_failed);
+    struct sensor_commission_status commissioning = sensor_commission_status();
+    usb_print("[commissioning] jp4=%d active=%d run_complete=%d elapsed_s=%u remaining_s=%u restarts=%u rc=%d fresh_air_required=%d\r\n",
+              commissioning.requested, commissioning.active, commissioning.complete,
+              commissioning.elapsed_ms / 1000U,
+              commissioning.requested ?
+                  (SENSOR_COMMISSION_DURATION_MS - commissioning.elapsed_ms) / 1000U : 0U,
+              commissioning.restarts, commissioning.error, commissioning.complete);
     usb_print("[health] consecutive_measurement_failures=%u sleep_failures=%u power_read_failures=%u\r\n",
               status->consecutive_failures, status->sleep_failures, battery->read_failures);
     usb_print("[recovery] pending=%d retries=%u/%u attempts=%u successes=%u exhausted=%u bus_rc=%d sync_rc=%d\r\n",
               status->recovery_pending, status->retries_used, MONITOR_SENSOR_MAX_RETRIES,
               status->recovery_attempts, status->recoveries_ok, status->recoveries_exhausted,
               status->recovery_bus_error, status->recovery_sync_error);
-    usb_print("[policy] battery=%s paused=%d voltage_check_valid=%d critical_confirmations=%u critical_sleep_rc=%d\r\n",
-              battery->level == BATTERY_CRITICAL ? "critical" :
-              battery->level == BATTERY_LOW ? "low" : "normal",
-              battery->level == BATTERY_CRITICAL, battery->policy_voltage_valid,
+    usb_print("[policy] sampling_paused=%d critical_confirmations=%u critical_sleep_rc=%d\r\n",
+              battery->critical,
               battery->critical_readings, status->critical_sleep_error);
     usb_print("[watchdog] init_rc=%d feed_rc=%d timeout_ms=%u uart_pm_rc=%d\r\n",
               status->watchdog_init_error, status->watchdog_feed_error,
@@ -290,10 +294,15 @@ static uint32_t execute_command(int64_t last_sample_start)
         return MONITOR_COMMAND_STATUS;
     }
     if (strcmp(command, "display") == 0) {
-        usb_print("[command] display requested; allow 30 seconds between full refreshes\r\n");
+        usb_print("[command] display requested; minimum refresh interval_s=%u\r\n",
+                  sensor_commission_status().active ? 300U : 30U);
         return MONITOR_COMMAND_DISPLAY;
     }
     if (strcmp(command, "sample") == 0) {
+        if (sensor_commission_status().active) {
+            usb_print("[command] sample rejected; commissioning readout remains every 5 minutes\r\n");
+            return 0;
+        }
         if (last_sample_start >= 0 && k_uptime_get() - last_sample_start < MONITOR_SAMPLE_MIN_MS) {
             usb_print("[command] sample rejected; allow at least 5 seconds between samples\r\n");
             return 0;

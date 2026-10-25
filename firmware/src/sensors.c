@@ -1,7 +1,6 @@
 /**
  * @file sensors.c
- * @brief Acquire STCC4 CO2 and attached SHT41 readings, manage sensor sleep, and perform bounded
- * recovery preparation.
+ * @brief Acquire STCC4/SHT41 readings, run JP4 commissioning, and manage sleep and recovery.
  */
 
 #include "monitor.h"
@@ -12,14 +11,57 @@
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/kernel.h>
 #include <zephyr/pm/device_runtime.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/crc.h>
 
-#if defined(CONFIG_STCC4) && DT_NODE_HAS_STATUS(DT_NODELABEL(co2_sensor), okay)
+static struct sensor_commission_status commissioning;
+static int64_t continuous_started;
+
+/** @brief Return elapsed uninterrupted run time without declaring calibration accuracy. */
+struct sensor_commission_status sensor_commission_status(void)
+{
+    struct sensor_commission_status state = commissioning;
+    if (state.active) {
+        state.elapsed_ms = (uint32_t)MIN(k_uptime_get() - continuous_started,
+                                       SENSOR_COMMISSION_DURATION_MS);
+    }
+    return state;
+}
+
 /* The STCC4's 7-bit I2C address is defined by co2_sensor.reg in the custom board devicetree. */
 static const struct device *const sensor = DEVICE_DT_GET(DT_NODELABEL(co2_sensor));
 static const struct i2c_dt_spec sensor_bus = I2C_DT_SPEC_GET(DT_NODELABEL(co2_sensor));
 K_MUTEX_DEFINE(sensor_lock);
+#define STCC4_START_CONTINUOUS 0x218B
+#define STCC4_STOP_CONTINUOUS 0x3F86
+#define STCC4_READ_MEASUREMENT 0xEC05
+#define STCC4_CONDITIONING 0x29BC
+#define STCC4_CONDITIONING_WAIT_MS 24000U /* 22 s execution + 2 s settling. */
 BUILD_ASSERT(DT_PROP(DT_NODELABEL(co2_sensor), measurement_mode) == 1,
              "Sleep sequencing requires STCC4 single-shot mode");
+
+/** @brief Send a named sensor command and wait for its specified execution time. */
+static int write_command(uint16_t command, uint32_t wait_ms)
+{
+    uint8_t bytes[2];
+    sys_put_be16(command, bytes);
+    int ret = i2c_write_dt(&sensor_bus, bytes, sizeof(bytes));
+    if (ret == 0 && wait_ms != 0) { k_msleep(wait_ms); }
+    return ret;
+}
+
+/** @brief Stop continuous operation before sleeping or starting single-shot mode. */
+static int stop_continuous(void)
+{
+    if (!commissioning.active) { return 0; }
+    int ret = write_command(STCC4_STOP_CONTINUOUS, 1200);
+    commissioning.error = ret;
+    if (ret == 0) {
+        commissioning.active = false;
+        commissioning.elapsed_ms = 0;
+    }
+    return ret;
+}
 
 /**
  * @brief Send the STCC4 sleep command and allow its specified settling time.
@@ -48,6 +90,48 @@ static void wake_sensor(void)
     k_msleep(5);
 }
 
+/** @brief Condition and start a fresh uninterrupted 12-hour run; caller holds sensor_lock. */
+static int start_continuous(void)
+{
+    wake_sensor();
+    int ret = write_command(STCC4_CONDITIONING, STCC4_CONDITIONING_WAIT_MS);
+    if (ret == 0) { ret = write_command(STCC4_START_CONTINUOUS, 0); }
+    commissioning.error = ret;
+    if (ret == 0) {
+        continuous_started = k_uptime_get();
+        commissioning.active = true;
+        commissioning.elapsed_ms = 0;
+        /* Allow the first result to become available, including clock tolerance. */
+        k_msleep(1150);
+    }
+    return ret;
+}
+
+/**
+ * @brief Read the latest continuous-mode sample with CRC checking; never trigger a single shot.
+ * The native driver fixes its mode in devicetree, so continuous reads use the wire protocol.
+ */
+static int read_continuous(struct monitor_reading *reading)
+{
+    uint8_t bytes[12];
+    int ret = write_command(STCC4_READ_MEASUREMENT, 1);
+    if (ret == 0) { ret = i2c_read_dt(&sensor_bus, bytes, sizeof(bytes)); }
+    if (ret != 0) { return ret; }
+    for (size_t offset = 0; offset < sizeof(bytes); offset += 3) {
+        if (crc8(&bytes[offset], 2, 0x31, 0xFF, false) != bytes[offset + 2]) {
+            return -EIO;
+        }
+    }
+    reading->co2_ppm = (int16_t)sys_get_be16(bytes);
+    reading->temperature_millic = -45000 +
+        (int32_t)((int64_t)175000 * sys_get_be16(&bytes[3]) / 65535);
+    reading->humidity_millipercent = -6000 +
+        (int32_t)((int64_t)125000 * sys_get_be16(&bytes[6]) / 65535);
+    reading->timestamp_ms = k_uptime_get();
+    reading->valid = true;
+    return 0;
+}
+
 /**
  * @brief Convert a Zephyr sensor value to signed milliunits.
  *
@@ -59,7 +143,18 @@ static int32_t to_milliunits(const struct sensor_value *value)
 {
     return value->val1 * 1000 + value->val2 / 1000;
 }
-#endif
+
+/** @brief Select the boot-time commissioning request and start it without erasing ASC history. */
+int sensor_commission_start(bool enabled)
+{
+    commissioning = (struct sensor_commission_status){.requested = enabled};
+    if (!enabled) { return 0; }
+    if (!device_is_ready(sensor) || !i2c_is_ready_dt(&sensor_bus)) { return -ENODEV; }
+    k_mutex_lock(&sensor_lock, K_FOREVER);
+    int ret = start_continuous();
+    k_mutex_unlock(&sensor_lock);
+    return ret;
+}
 
 /**
  * @brief Check STCC4 readiness and place it in sleep mode without resetting calibration.
@@ -68,23 +163,20 @@ static int32_t to_milliunits(const struct sensor_value *value)
  */
 int sensor_init(void)
 {
-#if defined(CONFIG_STCC4) && DT_NODE_HAS_STATUS(DT_NODELABEL(co2_sensor), okay)
     if (!device_is_ready(sensor) || !i2c_is_ready_dt(&sensor_bus)) {
         return -ENODEV;
     }
     k_mutex_lock(&sensor_lock, K_FOREVER);
-    wake_sensor();
-    int ret = enter_sleep();
+    if (!commissioning.active) { wake_sensor(); }
+    if (commissioning.active) { commissioning.restarts++; }
+    int ret = stop_continuous();
+    if (ret == 0) { ret = enter_sleep(); }
     k_mutex_unlock(&sensor_lock);
     return ret;
-#else
-    return -ENOTSUP;
-#endif
 }
 
 /**
- * @brief Wake STCC4, acquire CO2/temperature/humidity, and attempt sleep even after a
- * measurement failure.
+ * @brief Read continuous commissioning data or wake, measure and sleep in normal operation.
  *
  * @param reading Output candidate sensor reading, cleared before acquisition; must not be null.
  * @param result Output for measurement timing and separate measurement/sleep errors; must not be
@@ -100,8 +192,7 @@ int sensor_read(struct monitor_reading *reading,
         return -EINVAL;
     }
     *reading = (struct monitor_reading){0};
-    *result = (struct monitor_sensor_result){.measurement_error = -ENOTSUP};
-#if defined(CONFIG_STCC4) && DT_NODE_HAS_STATUS(DT_NODELABEL(co2_sensor), okay)
+    *result = (struct monitor_sensor_result){0};
     struct sensor_value co2, temperature, humidity;
     if (!device_is_ready(sensor) || !i2c_is_ready_dt(&sensor_bus)) {
         result->measurement_error = -ENODEV;
@@ -109,11 +200,33 @@ int sensor_read(struct monitor_reading *reading,
     }
     k_mutex_lock(&sensor_lock, K_FOREVER);
     int64_t started = k_uptime_get();
+    int ret = 0;
+    if (commissioning.active &&
+        started - continuous_started >= SENSOR_COMMISSION_DURATION_MS) {
+        ret = stop_continuous();
+        if (ret == 0) {
+            commissioning.complete = true;
+            commissioning.elapsed_ms = SENSOR_COMMISSION_DURATION_MS;
+        }
+    }
+    if (ret == 0 && commissioning.requested && !commissioning.complete &&
+        !commissioning.active) {
+        ret = start_continuous();
+    }
+    if (commissioning.active || ret != 0) {
+        if (ret == 0) { ret = read_continuous(reading); }
+        commissioning.error = ret;
+        result->measurement_error = ret;
+        result->duration_ms = (uint32_t)(k_uptime_get() - started);
+        /* Leave continuous measurements running even if one read fails. */
+        k_mutex_unlock(&sensor_lock);
+        return ret;
+    }
     wake_sensor();
     /* Single-shot conversion blocks this application thread for about 500 ms.
      * STCC4 obtains temperature/humidity from its attached SHT41.
      */
-    int ret = sensor_sample_fetch(sensor);
+    ret = sensor_sample_fetch(sensor);
     if (ret != 0) {
         goto sleep;
     }
@@ -150,9 +263,6 @@ sleep:
     }
     k_mutex_unlock(&sensor_lock);
     return ret;
-#else
-    return -ENOTSUP;
-#endif
 }
 
 /**
@@ -168,7 +278,6 @@ int sensor_recover(int *bus_error)
 {
     if (bus_error == NULL) { return -EINVAL; }
     *bus_error = -ENOTSUP;
-#if defined(CONFIG_STCC4) && DT_NODE_HAS_STATUS(DT_NODELABEL(co2_sensor), okay)
     if (!device_is_ready(sensor) || !i2c_is_ready_dt(&sensor_bus)) {
         return -ENODEV;
     }
@@ -180,15 +289,19 @@ int sensor_recover(int *bus_error)
         return pm_ret;
     }
     *bus_error = i2c_recover_bus(sensor_bus.bus);
-    /* Do not send a general-call reset on the shared PMIC/EEPROM bus.
-     * Re-synchronize wake/sleep without discarding STCC4 calibration state.
+    /* Do not send a general-call reset on the shared bus.
+     * Re-synchronize the sensor mode without discarding STCC4 calibration state.
      * A driver without bus recovery can still attempt this sequence. */
-    wake_sensor();
-    int ret = enter_sleep();
+    if (!commissioning.active) { wake_sensor(); }
+    bool restart = commissioning.active;
+    int ret = stop_continuous();
+    if (ret == 0 && restart) {
+        commissioning.restarts++;
+        ret = start_continuous();
+    } else if (ret == 0) {
+        ret = enter_sleep();
+    }
     (void)pm_device_runtime_put(sensor_bus.bus);
     k_mutex_unlock(&sensor_lock);
     return ret;
-#else
-    return -ENOTSUP;
-#endif
 }
