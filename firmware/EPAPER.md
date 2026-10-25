@@ -1,0 +1,116 @@
+# Epaper implementation and graphics design
+
+The fitted panel is marked `ZJY200200-0154DAAMFGN N225112407`. The implementation
+targets the previously specified SSD1681, 200 x 200, black/white panel. Actual
+controller compatibility, BUSY polarity, image orientation and OTP waveforms
+still need validation on this physical panel. No partial-refresh LUT is assumed.
+The panel output is rotated 90 degrees anticlockwise (`rotation = <270>` in
+Zephyr's clockwise convention). Logical layout coordinates remain unchanged.
+
+## Initial implementation
+
+`epaper.c` uses Zephyr's native SSD16xx driver and Character Framebuffer (CFB).
+No Arduino display library, LVGL, full-screen background asset or floating-point
+formatting is required. Coordinates and font heights are in `src/epaper_layout.h`.
+
+The screen contains a centered title, large CO2 reading, temperature,
+humidity and a battery percentage. The percentage remains approximate even
+though the screen does not include a tilde. Missing values use
+dashes. The footer can show LOW, CRIT, STALE or RANGE. Battery voltage percentage remains
+uncalibrated and can be biased by charging; it is not a calibrated fuel gauge.
+
+The outer border, divider lines and fixed labels are drawn procedurally by
+`draw_frame()`. Live values are then drawn into the same framebuffer. CFB holds
+one 5,000-byte pixel buffer in RAM, allocated from the 6 KiB configured heap;
+the heap is included in the build's reported RAM allocation. Fonts live in flash.
+The CO2 font uses one fixed 48x80 cell size (77 visible scaled rows and three
+packing rows); four digits fit in 192 pixels. Values outside 0..9999 show dashes
+and RANGE rather than wrapping or silently clipping; UART still reports the value.
+Temperature/humidity numbers use the 15x24 font, with separate 10x16 unit labels.
+Humidity is right-aligned with room for `100.0%`. USB text is not displayed.
+
+## Bring-up
+
+After building/flashing this revision, leave USB/UART connected and enter:
+
+```text
+display
+```
+
+This powers LSOUT2/EINK_3V first, then initializes SPI2, MIPI DBI and the display.
+The native controller initialization clears display memory and can visibly
+refresh once before the first composed screen. A full refresh may flash the
+whole panel. Then check:
+
+```text
+[epaper] active=1 init_rc=0 update_rc=0 refreshes=1 mode=full
+```
+
+Successful initialization is not proof of a visible image: SPI is write-only.
+Check the physical image, orientation and legibility. Confirm SCK P0.13, MOSI
+P0.14, CS P0.15, DC P0.16, RESET P0.17, BUSY P0.19 and switched 3 V supply.
+BUSY is currently active HIGH, following the SSD1681 binding. The driver waits
+on BUSY internally without its own timeout; a wrong polarity or stuck BUSY can
+block initialization. Do not use repeated automatic retries for initial bring-up.
+The application additionally bounds its post-refresh BUSY wait to 15 seconds.
+
+After activation, sample attempts, USB/battery-level changes and `display`
+requests can refresh the image. UART's five-second reports do not refresh it.
+The 30-second minimum full-refresh gap avoids fast refreshes during sensor
+retries or command testing. `update_rc=-11` means throttled, not a sensor fault;
+the skipped update waits for the next existing update trigger, with no extra timer.
+With normal sampling, the panel updates approximately every five minutes.
+After reset, activation is manual again. No automatic boot display is enabled yet.
+
+For this first version, the display supply stays on after activation. The native
+refresh sequence turns off its high-voltage analog circuitry and clock; SPI
+uses runtime PM. This is not yet deep sleep or rail-off operation. Panel power-off
+and wake/reset handling are a separate next step after image validation.
+
+## What to design
+
+Start with a 200 x 200 pixel black/white canvas in your preferred image editor.
+Use an integer zoom, a pixel grid, and no antialiasing when drawing bitmap icons.
+The origin is the top-left; X increases rightwards and Y downwards.
+
+1. Allocate boxes for CO2, temperature, humidity and battery information.
+2. Pick text sizes and leave room for the longest values: e.g. `10000`, `-10.0 C`
+   and `100.0%`. Default CFB fonts have fixed cells: 10x16, 15x24 and 20x32;
+   the approved CO2 font is generated from the 20x32 font at one fixed larger size.
+3. Draw borders/separators as lines. These need a few coordinates, not image arrays.
+4. Design any custom icons separately, at their final pixel dimensions.
+5. Save an editable original plus a 200x200 PNG reference. Mark which regions
+   contain changing text; do not bake sample numbers into the background asset.
+
+The included preview uses Zephyr's actual default bitmap fonts and the layout
+header, with illustrative values. `tools/preview_epaper.py` can regenerate it
+with Python/Pillow. It mirrors the initial draw code; changes to drawing logic
+must also be reflected in the preview script.
+
+```powershell
+python tools/preview_epaper.py --sdk C:/ncs/v3.4.1/zephyr
+```
+
+To regenerate `src/epaper_font.c` as well as the preview after an approved
+digit-size change, add `--generate-font`. This produces a 6,240-byte constant
+glyph table for ASCII `-` through `9`, registered with CFB. The digit bitmap is
+nearest-neighbour scaled from Zephyr's default font to match the approved preview.
+
+For custom artwork, a monochrome bitmap becomes a `static const uint8_t[]`
+in flash. Eight pixels fit in each byte. For example:
+
+| Asset | Uncompressed pixel data |
+|---|---:|
+| 16x16 icon | 32 bytes |
+| 32x32 icon | 128 bytes |
+| Whole 200x200 background | 5,000 bytes |
+
+An entire background array is an option for detailed artwork, not a requirement.
+It would still be combined with dynamic text in the RAM framebuffer. The initial
+implementation uses no bitmap asset arrays; bitmap compositing can be added when
+you have an icon/background to use. The Zephyr driver handles the panel's transfer
+format, so artwork should be converted to a documented pixel packing before use.
+
+Sources: [Zephyr CFB](https://docs.zephyrproject.org/latest/doxygen/html/group__monochrome__character__framebuffer.html),
+[SSD1681 binding](https://docs.zephyrproject.org/latest/build/dts/api/bindings/display/solomon%2Cssd1681.html),
+[deferred device initialization](https://docs.zephyrproject.org/latest/kernel/drivers/index.html#deferred-initialization).

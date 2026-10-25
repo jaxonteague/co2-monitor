@@ -5,7 +5,10 @@
   warnings, USB changes, battery checks, due samples, UART reports and sleep deadlines.
 - `monitor.h`: shared readings with explicit validity flags and module APIs.
 - `sensors.c`: native STCC4 readout, including temperature/humidity from SHT41.
-- `epaper.c`: display readiness check and placeholder for screen layout/refresh.
+- `epaper.c`: manually activated SSD1681/CFB display, procedural frame and live values.
+  `epaper_layout.h` holds editable coordinates and full-refresh timing.
+  `epaper_font.c` stores the generated fixed-size CO2 digit font in flash.
+  See `../EPAPER.md` for graphics design and initial hardware bring-up.
 - `power.c`: PMIC USB detection, battery voltage, rough percentage, charger status
   and battery-read error/failure bookkeeping.
 - `diagnostics.c`: USB-gated UART reports, reset/configuration summary, decoded

@@ -11,6 +11,24 @@
 &unused_ldsw1 { status = "okay"; };
 &epaper_supply { status = "okay"; };
 &co2_sensor { status = "okay"; measurement-mode = <STCC4_DT_MODE_SINGLE_SHOT>; };
+/* Do not drive panel pins until epaper_init() has enabled LSOUT2. */
+&spi2 {
+    status = "okay";
+    zephyr,deferred-init;
+    zephyr,pm-device-runtime-auto;
+    pinctrl-0 = <&co2_spi_default>;
+    pinctrl-1 = <&co2_spi_sleep>;
+    pinctrl-names = "default", "sleep";
+    cs-gpios = <&gpio0 15 GPIO_ACTIVE_LOW>;
+};
+&epaper_bus { status = "okay"; zephyr,deferred-init; };
+&epaper {
+    status = "okay";
+    zephyr,deferred-init;
+    tssv = <0x80>;
+    /* Zephyr specifies clockwise degrees: 270 CW = 90 anticlockwise. */
+    rotation = <270>;
+};
 &charger {
     status = "okay";
     charging-enable;

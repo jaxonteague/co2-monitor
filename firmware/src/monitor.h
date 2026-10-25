@@ -125,6 +125,10 @@ struct monitor_diagnostic_status {
     int board_io_init_error;
     int power_idle_init_error;
     int power_init_error;
+    bool epaper_active;
+    int epaper_init_error;
+    int epaper_update_error;
+    uint32_t epaper_refreshes;
     uint32_t recovery_attempts;
     uint32_t recoveries_ok;
     uint32_t recoveries_exhausted;
@@ -251,20 +255,20 @@ int sensor_read(struct monitor_reading *reading,
                         struct monitor_sensor_result *result);
 
 /**
- * @brief Check display readiness if the deferred display driver is enabled.
+ * @brief Power and initialize the panel, SPI/DBI drivers and CFB on explicit activation.
  *
- * @return 0 if the display is ready, -ENODEV if not ready, or -ENOTSUP while display support is
- * disabled.
+ * @return 0 if ready, or a negative power, driver or framebuffer error.
  */
 int epaper_init(void);
 
 /**
- * @brief Validate display inputs and reserve the future drawing/refresh interface.
+ * @brief Compose live values and a procedural frame, then perform one full refresh.
  *
  * @param reading Last valid sensor reading to report or display.
  * @param battery Latest battery and USB measurement snapshot.
  *
- * @return -EINVAL for null inputs, otherwise -ENOTSUP until display drawing is implemented.
+ * @return 0 on success, -EACCES before activation, -EAGAIN inside the minimum refresh
+ * interval, or a negative drawing/driver error. No separate refresh wake timer is used.
  */
 int epaper_update(const struct monitor_reading *reading,
                            const struct battery_status *battery);
@@ -379,6 +383,7 @@ void diagnostics_report(const struct monitor_reading *reading,
     const struct battery_status *battery, const struct monitor_diagnostic_status *status);
 #define MONITOR_COMMAND_STATUS 1U
 #define MONITOR_COMMAND_SAMPLE 2U
+#define MONITOR_COMMAND_DISPLAY 4U
 /**
  * @brief Capture reset flags, register UART reception, and initially suspend the UART.
  */

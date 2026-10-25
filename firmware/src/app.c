@@ -132,7 +132,7 @@ static void sample_if_due(uint32_t commands)
 }
 
 /**
- * @brief Refresh power measurements and report when UART deadlines or activity require it.
+ * @brief Report on UART deadlines, commands or USB events, without charger-event flooding.
  * @param inserted true if USB was newly detected this iteration.
  * @param commands UART command action flags from this iteration.
  * @param power_events Pending PMIC event flags from this iteration.
@@ -140,11 +140,34 @@ static void sample_if_due(uint32_t commands)
 static void report_if_due(bool inserted, uint32_t commands, uint32_t power_events)
 {
     int64_t now = k_uptime_get();
-    if (app.connected && (inserted || commands != 0 || power_events != 0 || now >= app.next_report)) {
+    /* Charger events are still processed, but do not bypass the report interval.
+     * In particular, no battery can cause repeated charge-completed events.
+     */
+    bool usb_event = (power_events & MONITOR_POWER_EVENT_USB) != 0;
+    if (app.connected && (inserted || commands != 0 || usb_event || now >= app.next_report)) {
         (void)power_read(&app.battery);
         diagnostics_report(&app.reading, &app.battery, &app.status);
         app.next_report = k_uptime_get() + DIAGNOSTICS_REPORT_INTERVAL_MS;
     }
+}
+
+/**
+ * @brief Activate the panel on request, then refresh only on samples or power-state changes.
+ * @param commands UART actions; display enables the panel and requests a full refresh.
+ * @param changed Whether a sample was attempted or USB/battery policy changed this iteration.
+ */
+static void update_display(uint32_t commands, bool changed)
+{
+    bool requested = (commands & MONITOR_COMMAND_DISPLAY) != 0;
+    if (requested) {
+        app.status.epaper_init_error = epaper_init();
+        app.status.epaper_active = app.status.epaper_init_error == 0;
+    }
+    if (!app.status.epaper_active || (!requested && !changed)) { return; }
+    int ret = epaper_update(&app.reading, &app.battery);
+    app.status.epaper_update_error = ret;
+    if (ret == 0) { app.status.epaper_refreshes++; }
+    /* EAGAIN is refresh throttling, not a sensor error or a reason to wake again. */
 }
 
 /** @brief Process one iteration in power, battery, sampling and reporting order. */
@@ -156,9 +179,14 @@ void app_process(void)
     if (handle_power_warning()) { return; }
 
     bool inserted = update_usb(now, power_events);
+    enum battery_level previous_level = app.battery.level;
     check_battery(now);
     uint32_t commands = diagnostics_commands(app.connected, app.status.last_sample_start);
+    uint32_t previous_attempts = app.status.attempts;
     sample_if_due(commands);
+    update_display(commands, previous_attempts != app.status.attempts ||
+                   previous_level != app.battery.level ||
+                   (power_events & MONITOR_POWER_EVENT_USB) != 0);
     report_if_due(inserted, commands, power_events);
 }
 

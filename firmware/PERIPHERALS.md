@@ -18,7 +18,9 @@ west build -b co2_monitor/nrf52832 -d build .
 
 The application fetches STCC4 CO2/temperature/humidity and nPM1300 battery
 voltage. UART diagnostics and commands are gated by PMIC USB power presence.
-epaper initialization, SPI, and display drivers are deferred and disabled.
+Epaper SPI/DBI/panel drivers are compiled but initialization is deferred until
+the UART `display` command enables the supply. See `EPAPER.md` for layout/design
+and first-image validation.
 See `POWER_AND_DIAGNOSTICS.md` for commands, timing and battery settings.
 STCC4 now sleeps between five-minute single-shot samples; see `SAMPLING.md`.
 
@@ -27,7 +29,7 @@ STCC4 now sleeps between five-minute single-shot samples; see `SAMPLING.md`.
 | STCC4 | Native driver at I2C address 0x64; single-shot mode | `sensor_sample_fetch()` and `sensor_channel_get()` |
 | SHT41 | Controlled by STCC4 on its separate sensor bus | Read temperature and humidity through STCC4 |
 | nPM1300 | MFD, charger measurement and BUCK2 regulator drivers at 0x6b | Sensor and regulator APIs |
-| SSD1681 | Saved overlay only; disabled during sensor/UART bring-up | Future Zephyr display API and character framebuffer |
+| SSD1681 | Native driver; manual activation and full refresh | Zephyr display API and character framebuffer |
 
 Shared I2C is configured at 400 kHz on P0.11/P0.12. Display pins follow
 the schematic: SCK P0.13, MOSI P0.14, CS P0.15, DC P0.16, RESET P0.17,

@@ -20,6 +20,8 @@
 #include <zephyr/pm/device.h>
 
 #define FIRMWARE_VERSION "0.5.0"
+/* Configured charge limit, not a live charge-current measurement. */
+#define CHARGE_TARGET_MA (DT_PROP(DT_NODELABEL(charger), current_microamp) / 1000U)
 static const struct device *const serial = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
 RING_BUF_DECLARE(rx_buffer, 128);
 static atomic_t rx_overflow;
@@ -152,10 +154,10 @@ void diagnostics_startup(const struct monitor_diagnostic_status *status)
     usb_print("[config] sample_interval_ms=%u report_interval_ms=%u uart=115200_8N1 sensor_init_rc=%d status_rgb_init_rc=%d\r\n",
               sampling_interval_ms(), DIAGNOSTICS_REPORT_INTERVAL_MS,
               status->sensor_init_error, status->status_rgb_init_error);
-    usb_print("[config] charger=4200mV_240mA termination=10percent_24mA ntc=none fuel_gauge=disabled epaper=deferred ble=deferred\r\n");
+    usb_print("[config] charger=4200mV_240mA termination=10percent_24mA ntc=none fuel_gauge=disabled epaper=manual ble=deferred\r\n");
     usb_print("[io] link1=%d link2=%d links=boot_only_disconnected\r\n",
               !!(board_io_links() & BIT(0)), !!(board_io_links() & BIT(1)));
-    usb_print("[io] unused_mcu=disconnected init_rc=%d pmic_idle_rc=%d buck1=off ldsw1=off epaper_supply=off\r\n",
+    usb_print("[io] unused_mcu=disconnected init_rc=%d pmic_idle_rc=%d buck1=off ldsw1=off epaper_supply=manual\r\n",
               status->board_io_init_error, status->power_idle_init_error);
     usb_print("[config] battery_low_mV=%d critical_mV=%d normal_mV=%d usb_policy_check_ms=%u battery_check=on_wake\r\n",
               BATTERY_LOW_MV, BATTERY_CRITICAL_MV,
@@ -164,7 +166,7 @@ void diagnostics_startup(const struct monitor_diagnostic_status *status)
               MONITOR_WATCHDOG_TIMEOUT_MS, status->watchdog_init_error);
     usb_print("[sleep] mode=system_on_low_power lfclk=external_32768Hz usb_wake=pmic_irq irq_rc=%d plw_rc=%d\r\n",
               status->power_irq_error, status->power_warning_error);
-    usb_print("[help] commands: status | sample | interval <5..600 seconds> | help\r\n");
+    usb_print("[help] commands: status | sample | display | interval <5..600 seconds> | help\r\n");
 }
 
 /**
@@ -222,6 +224,9 @@ void diagnostics_report(const struct monitor_reading *reading,
     usb_print("[watchdog] init_rc=%d feed_rc=%d timeout_ms=%u uart_pm_rc=%d\r\n",
               status->watchdog_init_error, status->watchdog_feed_error,
               MONITOR_WATCHDOG_TIMEOUT_MS, uart_power_error);
+    usb_print("[epaper] active=%d init_rc=%d update_rc=%d refreshes=%u mode=full\r\n",
+              status->epaper_active, status->epaper_init_error, status->epaper_update_error,
+              status->epaper_refreshes);
     usb_print("[wake] pmic_events=%u power_warning_events=%u power_warning_active=%d irq_rc=%d plw_rc=%d\r\n",
               status->power_events, status->power_warning_events, status->power_warning_active,
               status->power_irq_error, status->power_warning_error);
@@ -245,9 +250,9 @@ void diagnostics_report(const struct monitor_reading *reading,
         usb_print("[battery] voltage unavailable\r\n");
     }
     if (battery->charger_status_valid) {
-        usb_print("[pmic] state=%s status=0x%02x error=0x%02x supplement=%d charge_target_mA=500\r\n",
+        usb_print("[pmic] state=%s status=0x%02x error=0x%02x supplement=%d charge_target_mA=%u\r\n",
                   charger_state(battery), battery->charger_status, battery->charger_error,
-                  !!(battery->charger_status & BIT(7)));
+                  !!(battery->charger_status & BIT(7)), (unsigned int)CHARGE_TARGET_MA);
         if (battery->charger_error != 0) {
             usb_print("[fault] ntc_sensor=%d voltage_sensor=%d vbat_low=%d trickle_voltage=%d\r\n",
                       !!(battery->charger_error & BIT(0)), !!(battery->charger_error & BIT(1)),
@@ -284,6 +289,10 @@ static uint32_t execute_command(int64_t last_sample_start)
     if (strcmp(command, "status") == 0) {
         return MONITOR_COMMAND_STATUS;
     }
+    if (strcmp(command, "display") == 0) {
+        usb_print("[command] display requested; allow 30 seconds between full refreshes\r\n");
+        return MONITOR_COMMAND_DISPLAY;
+    }
     if (strcmp(command, "sample") == 0) {
         if (last_sample_start >= 0 && k_uptime_get() - last_sample_start < MONITOR_SAMPLE_MIN_MS) {
             usb_print("[command] sample rejected; allow at least 5 seconds between samples\r\n");
@@ -293,7 +302,7 @@ static uint32_t execute_command(int64_t last_sample_start)
         return MONITOR_COMMAND_SAMPLE;
     }
     if (strcmp(command, "help") == 0) {
-        usb_print("[help] status | sample | interval <5..600 seconds> | help; interval is not saved across reset\r\n");
+        usb_print("[help] status | sample | display | interval <5..600 seconds> | help; interval is not saved across reset\r\n");
         return 0;
     }
     if (strncmp(command, "interval ", 9) == 0) {

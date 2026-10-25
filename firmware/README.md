@@ -3,7 +3,8 @@
 Minimal nRF Connect SDK / Zephyr UART bring-up for the BMD-300 (nRF52832,
 512 KiB flash / 64 KiB RAM). Successfully compiled with nRF Connect SDK
 v3.4.1 (Zephyr 4.4.2). The custom board target is `co2_monitor/nrf52832`;
-hardware testing is still pending.
+sensor/UART/PMIC operation has initial hardware validation. Display support
+is available for controlled bring-up; see [EPAPER.md](EPAPER.md).
 
 ## Install and open
 
@@ -80,8 +81,9 @@ See `POWER_AND_DIAGNOSTICS.md` for battery settings and report format.
 ## Next firmware stages
 
 See `PERIPHERALS.md` for the optional native-driver configuration already added
-for STCC4 and nPM1300. The saved 200 x 200 SSD1681 display configuration is
-disabled until sensor and UART bring-up are complete.
+for STCC4 and nPM1300. The 200 x 200 SSD1681 display is enabled for explicit
+activation with the UART `display` command. It does not initialize automatically
+at boot. See `EPAPER.md` for the first layout and graphics workflow.
 
 - Validate the custom board pin routing, crystal and SWD connection on hardware.
 - Add the M24512 EEPROM driver to the existing shared I2C bus.
@@ -90,7 +92,7 @@ disabled until sensor and UART bring-up are complete.
   see `POWER_AND_DIAGNOSTICS.md` for settings and limitations.
 - Use rough voltage-based battery percentage; model-based fuel gauging is
   intentionally excluded. No external battery ADC divider is needed.
-- Implement display layout and validate the SSD1681 panel refresh settings.
+- Validate the initial display layout, BUSY polarity and SSD1681 OTP refresh settings.
 - Add BLE and power management after basic board bring-up works.
 
 Periodic USB diagnostics are for bring-up; full low-power operation is future work.

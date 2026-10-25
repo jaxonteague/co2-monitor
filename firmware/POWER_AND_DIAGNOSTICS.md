@@ -34,6 +34,7 @@ Send lowercase commands with CR, LF, or CRLF line endings at 115200 baud, 8N1:
 |---|---|
 | `status` | Refresh PMIC readings and print a report immediately |
 | `sample` | Take a single-shot sample now, then print a report; requires at least 5 seconds since the last sample start |
+| `display` | Power/initialize the SSD1681 and draw the current screen; subsequent sample attempts update it. Full refreshes are limited to one per 30 seconds. |
 | `interval 300` | Set sampling interval in integer seconds, 5..600; reports the new value |
 | `help` | Print the command list |
 
@@ -55,8 +56,10 @@ includes waking and fetching channels but excludes the sleep command.
 Power-read failure totals count refresh attempts, not unique faults; a sample
 and a diagnostic report can both refresh power in the same loop.
 The sensor schedule uses RTC deadlines and semaphore wake-ups from UART/PMIC
-events, plus blocking conversion time. epaper drivers and SPI are disabled
-for sensor/UART bring-up; the saved overlay is retained for later use.
+events, plus blocking conversion time. Epaper SPI/DBI/panel initialization is
+deferred until `display`; full refreshes then follow sample attempts, manual
+display requests, and USB/battery-level changes, with a 30-second minimum gap.
+No display wake timer is added. See `EPAPER.md` for power and validation limits.
 
 Illustrative output (values are examples, not hardware measurements):
 
@@ -246,15 +249,15 @@ their regulator nodes use `regulator-boot-off`, including after MCU-only resets.
 BUCK2 stays on at 3.0 V. LSIN2 remains connected to that rail; only its switched
 output is disabled. The unused outputs have active discharge disabled.
 
-For future display work, call `epaper_power_set(true)` before using the
-panel and `epaper_power_set(false)` after shutting it down. These calls
-are idempotent and return errors; use them from the main thread. LDO2 is already
-configured in load-switch mode, so no overlay change is needed to power the
-panel. Display GPIO/SPI initialization and prevention of back-power through
-signal pins must be handled when the display implementation is added.
+`epaper_init()` calls `epaper_power_set(true)` before explicitly initializing
+the deferred SPI/DBI/panel devices. The first display implementation keeps
+LSOUT2 enabled afterwards; it does not yet deep-sleep or power-cycle the panel.
+The native full-refresh sequence disables the analog circuitry and controller
+clock after refreshing. SPI uses runtime PM. Before implementing rail-off sleep,
+add correct panel reset/reinitialization and disconnect panel-facing signal pins.
 
 Startup UART `[io]` reports MCU pin setup and PMIC idle setup return codes;
-`buck1=off`, `ldsw1=off` and `epaper_supply=off` describe the requested startup policy. A nonzero
+`buck1=off`, `ldsw1=off` and `epaper_supply=manual` describe the requested startup policy. A nonzero
 setup return code means that policy was not confirmed. Check these codes,
 measure LSOUT2 voltage and idle current, and verify link levels on hardware.
 
