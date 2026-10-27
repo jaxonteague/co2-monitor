@@ -33,8 +33,9 @@ Send lowercase commands with CR, LF, or CRLF line endings at 115200 baud, 8N1:
 | Command | Behaviour |
 |---|---|
 | `status` | Refresh PMIC readings and print a report immediately |
+| `selftest` | Run a CRC-checked STCC4 self-test, decode fault flags, and return the sensor to sleep; busy during conditioning/JP4 commissioning |
 | `sample` | Take a single-shot sample now, then print a report; requires at least 5 seconds since the last sample start |
-| `display` | Power/initialize the SSD1681 and draw the current screen; subsequent sample attempts update it. Full refreshes are limited to one per 30 seconds. |
+| `display` | Power/initialize the SSD1681 and draw the current screen; subsequent sample attempts update it. Automatic refreshes stay five minutes apart; explicit display commands retain a 30-second minimum outside commissioning. |
 | `interval 300` | Set sampling interval in integer seconds, 5..600; reports the new value |
 | `help` | Print the command list |
 
@@ -49,18 +50,25 @@ No local character echo is generated; enable terminal local echo if needed.
 Commands are discarded while USB is absent or its status is unknown.
 
 The last valid sensor reading is retained when a later measurement fails and
-marked stale. A successful read followed by a failed sleep command remains a
+marked stale. UART and epaper share the same stale rule: no valid reading, a
+failed latest measurement, or reading age >= the current sampling interval.
+A successful read followed by a failed sleep command remains a
 valid measurement, with a separate sleep failure. `sleep_command=ok` only confirms
 the command transaction, not a measured sleep current. Measurement duration
 includes waking and fetching channels but excludes the sleep command.
-Power-read failure totals count refresh attempts, not unique faults; a sample
-and a diagnostic report can both refresh power in the same loop.
+Power-read failure totals count refresh attempts, not unique faults. Battery
+policy and UART reports share at most one PMIC measurement refresh per main-loop
+iteration, including failed refreshes; policy alone advances the critical-check
+count. Each subsequent iteration can acquire a fresh snapshot. Live VBUS checks
+for USB detection and UART gating remain separate.
 The sensor schedule uses RTC deadlines and semaphore wake-ups from UART/PMIC
 events, plus blocking conversion time. Epaper SPI/DBI/panel initialization is
-deferred until `display`; full refreshes then follow sample attempts, manual
-display requests, with a 30-second minimum gap. USB events and battery changes
-do not independently refresh the panel. During JP4 commissioning, refreshes are
-limited to five-minute spacing; a pending refresh can add a display deadline. See `EPAPER.md` for power and validation limits.
+deferred until `display`. Sample attempts request automatic refreshes, limited
+to five-minute spacing independently of the sampling interval. Pending data
+can add a display deadline. Manual `display` requests retain the 30-second
+driver minimum outside commissioning; during commissioning they also respect
+five-minute spacing. USB events and battery changes do not independently refresh
+the panel. See `EPAPER.md` for power and validation limits.
 
 Illustrative output (values are examples, not hardware measurements):
 
@@ -173,7 +181,7 @@ checks, rather than requesting a second wake after 30 seconds:
 | USB detected | Resume sampling using USB power regardless of battery voltage |
 | Invalid/failed voltage read | Clear pending confirmation count; retain any existing critical pause |
 
-Thresholds are adjustable constants in `src/monitor.h`, chosen as initial
+Thresholds are adjustable constants in `src/power.h`, chosen as initial
 development values, not calibrated cell limits. No percentage or fuel-gauge
 model controls this policy. Critical state is a reduced-activity mode, not a
 hardware battery cutoff: MCU, PMIC and sensor supplies remain on, with USB interrupts
@@ -297,3 +305,40 @@ without halting through a debugger (the debugger halt intentionally pauses it).
 
 The normal configuration compiles with SDK v3.4.1. UART/USB gating, PMIC settings,
 and voltage accuracy have not been tested on the actual board yet.
+
+## User-button conditioning
+
+A debounced 10-second hold of S1 requests sensor conditioning and a 30-second
+CALIBRATING screen, on USB or battery. UART `[conditioning]` reports the cycle
+state, last error and button setup result. Normal sensor sampling pauses while
+the sensor executes the command; USB reporting continues. The screen returns
+to current readings afterward. This is conditioning, without a forced CO2
+reference adjustment or factory reset. See `SAMPLING.md` for details and tests.
+
+## STCC4 self-test
+
+Send `selftest` over USB UART. The main thread wakes the sensor, sends 0x278C,
+waits 360 ms, reads its status word plus CRC, and attempts sleep even if the
+read fails. No factory reset, soft reset, forced calibration or ASC-history
+clear is performed. Conditioning and active 12-hour commissioning return a
+busy message instead of interrupting the ongoing operation. Sensor sampling
+continues on its previous schedule after the command.
+
+Typical output:
+
+```text
+[selftest] result=pass status=0x0000 rc=0 sleep_rc=0
+[selftest] supply_error=0 sht_connected=1 memory_error=0 debug_bits=0x0 unknown_bits=0x0000
+```
+
+Communication/read errors produce `result=unavailable`; `crc_error=1` identifies
+a CRC mismatch. `sleep_rc` is separate from the sensor test status. Other
+status words decode supply-range error (bit 0), vendor diagnostic bits (3:1),
+SHT disconnection (bit 4), memory errors (6:5), and unexpected upper bits.
+
+Sensirion permits internal-test success for both 0x0000 and 0x0010, but 0x0010
+means no SHT4x is attached to the sensor's controller interface. This board
+expects an SHT41 there, so it also prints a connection/compensation warning.
+A passing self-test checks internal functionality; it does not validate CO2
+accuracy or explain a calibration offset by itself. Test in stable ambient
+conditions. Reference: STCC4 datasheet section 3.4.12.

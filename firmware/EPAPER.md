@@ -36,6 +36,10 @@ Initial CO2 bands are GOOD below 1000 ppm, FAIR from 1000 through 1499 ppm,
 and POOR at 1500 ppm or above. A latched FAIR returns to GOOD below 950 ppm;
 POOR returns to a lower band below 1450 ppm. This 50 ppm hysteresis prevents
 threshold chatter. Invalid/stale readings show their diagnostic label instead.
+UART and epaper use one freshness rule from `sampling_reading_stale()`: no
+valid reading, latest measurement failure, or age >= the sampling interval.
+The application passes this classification to `epaper_update()`. The label
+changes on the next requested refresh, without an extra stale-data wake timer.
 These labels indicate CO2/ventilation, not overall air quality or a safety rating.
 Thresholds are named constants in `epaper_layout.h`. Classification uses existing
 display updates and introduces no additional sampling, refresh or wake timer.
@@ -65,15 +69,20 @@ on BUSY internally without its own timeout; a wrong polarity or stuck BUSY can
 block initialization. Do not use repeated automatic retries for initial bring-up.
 The application additionally bounds its post-refresh BUSY wait to 15 seconds.
 
-After activation, sample attempts and `display` requests can refresh the image.
-USB events and battery changes do not independently trigger refreshes. UART's five-second reports do not refresh it.
-The 30-second minimum full-refresh gap avoids fast refreshes during sensor
-retries or command testing. `update_rc=-11` means throttled, not a sensor fault;
-the skipped update waits for the next existing update trigger, with no extra timer.
-With normal sampling, the panel updates approximately every five minutes.
-JP4 commissioning also limits display refreshes to five-minute spacing and
-schedules a pending update if necessary; see `SAMPLING.md`.
-After reset, activation is manual again. No automatic boot display is enabled yet.
+After activation, sample attempts request an automatic refresh. Automatic
+refreshes are spaced at least five minutes apart using
+`EPAPER_REFRESH_INTERVAL_MS` in `src/epaper.h`, independently of the sensor
+sampling interval. Pending data is rendered at the next display deadline.
+UART reports, USB events and battery changes do not independently refresh it.
+Outside commissioning, an explicit `display` command can refresh sooner, subject
+to the driver's 30-second minimum gap. During commissioning that command also
+respects five-minute spacing. `update_rc=-11` means driver throttling, not a
+sensor fault. Changing `interval` for a sensor test does not speed up automatic
+panel refreshes. See `SAMPLING.md` for JP4 operation.
+After reset, activation is explicit again: UART `display` or a 10-second button
+hold for conditioning. No automatic boot display is enabled. Conditioning shows
+centered CALIBRATING for 30 seconds, then restores the normal screen; these two
+user-action refreshes override the automatic cadence. See `SAMPLING.md`.
 
 For this first version, the display supply stays on after activation. The native
 refresh sequence turns off its high-voltage analog circuitry and clock; SPI

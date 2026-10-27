@@ -4,7 +4,7 @@
  * halts.
  */
 
-#include "monitor.h"
+#include "watchdog.h"
 
 #include <errno.h>
 #include <zephyr/device.h>

@@ -4,7 +4,15 @@
  */
 
 #include "app.h"
-#include "monitor.h"
+#include "board_io.h"
+#include "diagnostics.h"
+#include "epaper.h"
+#include "events.h"
+#include "power.h"
+#include "sampling.h"
+#include "sensors.h"
+#include "watchdog.h"
+#include <errno.h>
 #include <zephyr/kernel.h>
 
 /* Application-owned runtime state and deadlines; accessed only by the main thread. */
@@ -19,6 +27,9 @@ struct app_state {
     bool warning_was_active;
     int64_t last_display_refresh;
     bool display_pending;
+    bool battery_refreshed;
+    int64_t conditioning_finish_at;
+    int64_t calibration_notice_until;
 };
 static struct app_state app;
 
@@ -29,6 +40,7 @@ void app_init(void)
                              .last_display_refresh = -1};
     app.status.watchdog_init_error = watchdog_init();
     app.status.board_io_init_error = board_io_init();
+    app.status.button_init_error = user_button_init();
     diagnostics_init();
     app.status.status_rgb_init_error = status_rgb_init();
     app.status.sensor_init_error = sensor_init();
@@ -64,7 +76,7 @@ static bool handle_power_warning(void)
         app.warning_was_active = false;
         /* Supply integrity was uncertain: do not count this gap as commissioning. */
         if (sensor_commission_status().active) {
-            app.status.critical_sleep_error = sensor_init();
+            app.status.critical_sleep_error = sensor_sleep();
         }
         app.next_usb_check = 0;
         app.next_usb_battery_check = 0;
@@ -105,6 +117,15 @@ static bool update_usb(int64_t now, uint32_t power_events)
     return inserted;
 }
 
+/** @brief Acquire at most one PMIC measurement snapshot per application iteration. */
+static void refresh_battery(void)
+{
+    if (!app.battery_refreshed) {
+        (void)power_read(&app.battery);
+        app.battery_refreshed = true;
+    }
+}
+
 /**
  * @brief Check battery on application wakes without USB, or at USB policy deadlines.
  * @param now Uptime captured at the start of this iteration.
@@ -112,17 +133,53 @@ static bool update_usb(int64_t now, uint32_t power_events)
 static void check_battery(int64_t now)
 {
     if (!app.connected || now >= app.next_usb_battery_check) {
-        (void)power_read(&app.battery);
+        refresh_battery();
         bool was_critical = app.battery.critical;
         power_battery_update(&app.battery);
         app.next_usb_battery_check = k_uptime_get() + BATTERY_USB_POLICY_INTERVAL_MS;
         if (app.battery.critical && !was_critical) {
-            app.status.critical_sleep_error = sensor_init();
+            app.status.critical_sleep_error = sensor_sleep();
             app.status.recovery_pending = false;
         }
         if (was_critical && !app.battery.critical) {
             app.status.last_sample_start = -1;
         }
+    }
+}
+
+/** @brief Start/finish a button-requested conditioning cycle and time its display notice. */
+static void process_conditioning(void)
+{
+    bool requested = user_button_take_conditioning_request();
+    if (requested && !app.status.conditioning_active && app.calibration_notice_until == 0) {
+        app.status.conditioning_error = app.battery.critical ? -EACCES : sensor_condition_begin();
+        if (app.status.conditioning_error == 0) {
+            app.status.conditioning_active = true;
+            app.status.conditioning_cycles++;
+            app.status.recovery_pending = false;
+            app.conditioning_finish_at = k_uptime_get() + SENSOR_CONDITIONING_WAIT_MS;
+            app.status.epaper_init_error = epaper_init();
+            app.status.epaper_active = app.status.epaper_init_error == 0;
+            if (app.status.epaper_active) {
+                app.status.epaper_update_error = epaper_show_calibrating();
+                if (app.status.epaper_update_error == 0) { app.status.epaper_refreshes++; }
+            }
+            /* Count 30 seconds from the completed notice refresh, not from button press. */
+            app.calibration_notice_until = k_uptime_get() + EPAPER_CALIBRATION_NOTICE_MS;
+        }
+    }
+    if (app.status.conditioning_active && k_uptime_get() >= app.conditioning_finish_at) {
+        int ret = sensor_condition_finish(!app.battery.critical);
+        if (ret != -EAGAIN) {
+            app.status.conditioning_error = ret;
+            app.status.conditioning_active = false;
+            app.status.last_sample_start = -1; /* Obtain a fresh post-conditioning reading. */
+        }
+    }
+    if (app.calibration_notice_until != 0 && k_uptime_get() >= app.calibration_notice_until) {
+        app.calibration_notice_until = 0;
+        app.display_pending = true;
+        app.last_display_refresh = -1; /* Restore the normal screen without a five-minute wait. */
     }
 }
 
@@ -132,6 +189,7 @@ static void check_battery(int64_t now)
  */
 static void sample_if_due(uint32_t commands)
 {
+    if (app.status.conditioning_active) { return; }
     bool forced = (commands & MONITOR_COMMAND_SAMPLE) != 0 &&
                   !sensor_commission_status().active;
     int64_t now = k_uptime_get();
@@ -158,7 +216,7 @@ static void report_if_due(bool inserted, uint32_t commands, uint32_t power_event
      */
     bool usb_event = (power_events & MONITOR_POWER_EVENT_USB) != 0;
     if (app.connected && (inserted || commands != 0 || usb_event || now >= app.next_report)) {
-        (void)power_read(&app.battery);
+        refresh_battery();
         diagnostics_report(&app.reading, &app.battery, &app.status);
         app.next_report = k_uptime_get() + DIAGNOSTICS_REPORT_INTERVAL_MS;
     }
@@ -171,7 +229,7 @@ static void report_if_due(bool inserted, uint32_t commands, uint32_t power_event
  */
 static void update_display(uint32_t commands, bool sampled)
 {
-    if (app.battery.critical) { return; }
+    if (app.battery.critical || app.calibration_notice_until != 0) { return; }
     bool requested = (commands & MONITOR_COMMAND_DISPLAY) != 0;
     if (requested) {
         app.status.epaper_init_error = epaper_init();
@@ -179,11 +237,12 @@ static void update_display(uint32_t commands, bool sampled)
     }
     if (requested || sampled) { app.display_pending = true; }
     if (!app.status.epaper_active || !app.display_pending) { return; }
-    /* The sensor runs independently at 1 Hz; UART/power events must not make
-     * the panel refresh more often during commissioning. */
-    if (sensor_commission_status().active && app.last_display_refresh >= 0 &&
-        k_uptime_get() - app.last_display_refresh < MONITOR_SAMPLE_DEFAULT_MS) { return; }
-    int ret = epaper_update(&app.reading, &app.battery);
+    /* Fast test sampling must not speed up automatic panel refreshes.
+     * Explicit display commands retain the driver's 30-second limit outside commissioning. */
+    if ((!requested || sensor_commission_status().active) && app.last_display_refresh >= 0 &&
+        k_uptime_get() - app.last_display_refresh < EPAPER_REFRESH_INTERVAL_MS) { return; }
+    bool stale = sampling_reading_stale(&app.reading, &app.status.sensor, k_uptime_get());
+    int ret = epaper_update(&app.reading, &app.battery, stale);
     app.status.epaper_update_error = ret;
     app.display_pending = false;
     if (ret == 0) {
@@ -196,6 +255,7 @@ static void update_display(uint32_t commands, bool sampled)
 /** @brief Process one iteration in power, battery, sampling and reporting order. */
 void app_process(void)
 {
+    app.battery_refreshed = false;
     int64_t now = k_uptime_get();
     uint32_t power_events = power_take_events();
     if (power_events != 0) { app.status.power_events++; }
@@ -203,6 +263,7 @@ void app_process(void)
 
     bool inserted = update_usb(now, power_events);
     check_battery(now);
+    process_conditioning();
     uint32_t commands = diagnostics_commands(app.connected, app.status.last_sample_start);
     uint32_t previous_attempts = app.status.attempts;
     sample_if_due(commands);
@@ -223,7 +284,9 @@ void app_wait(void)
     /* No polling tick: the RTC wakes us at the next deadline. PMIC and
      * UART callbacks release the semaphore immediately between deadlines. */
     int64_t deadline = app.next_usb_check;
-    if (!app.battery.critical) {
+    if (app.status.conditioning_active) {
+        deadline = MIN(deadline, app.conditioning_finish_at);
+    } else if (!app.battery.critical) {
         uint32_t interval = app.status.recovery_pending ? MONITOR_SAMPLE_MIN_MS :
                             sampling_interval_ms();
         deadline = MIN(deadline, app.status.last_sample_start + interval);
@@ -237,9 +300,12 @@ void app_wait(void)
         deadline = MIN(deadline, app.next_report);
         deadline = MIN(deadline, app.next_usb_battery_check);
     }
-    if (!app.battery.critical && sensor_commission_status().active && app.status.epaper_active &&
+    if (app.calibration_notice_until != 0) {
+        deadline = MIN(deadline, app.calibration_notice_until);
+    }
+    if (!app.battery.critical && app.calibration_notice_until == 0 && app.status.epaper_active &&
         app.display_pending && app.last_display_refresh >= 0) {
-        deadline = MIN(deadline, app.last_display_refresh + MONITOR_SAMPLE_DEFAULT_MS);
+        deadline = MIN(deadline, app.last_display_refresh + EPAPER_REFRESH_INTERVAL_MS);
     }
     events_wait_until(deadline);
 }

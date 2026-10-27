@@ -24,16 +24,15 @@ normal application enables them in `app.overlay` and selects their drivers in
 `prj.conf`.
 The application `app.overlay` supplies 4.20 V / 240 mA / 10% termination,
 USB startup current and STCC4 single-shot mode. Epaper drivers are deferred until
-the UART `display` command enables the supply and initializes SPI/DBI/panel;
+the UART `display` command or button conditioning enables the supply and initializes SPI/DBI/panel;
 EEPROM support is deferred. MCU unused-pin setup stays in `board_io.c`.
 
-The user button (S1/P0.22) and debug test point (TP3/P0.20) are disconnected
-at boot. Optional templates in `board_io.c`, declared in `monitor.h`,
-provide init/read-or-set/disable functions, but the application does not call
-them yet. The button uses its external PCB pull-up, with no internal pull-up;
-its raw read returns 1 when pressed. Future button actions require debounce
-and an explicit wake policy. The debug output starts LOW when enabled and
-can be used for scope/logic-analyser timing markers; it is separate from SWO.
+The user button (S1/P0.22) uses the external PCB pull-up and low-power
+PORT/SENSE wake, with 30 ms debounce. A 10-second hold requests one STCC4
+conditioning cycle; release is required before another request. `board_io.c`
+provides the GPIO handling, declared in `board_io.h`. TP3/P0.20 remains
+unconnected in firmware until its optional output template is enabled. It
+starts LOW and can provide scope/logic-analyser markers independently of SWO.
 
 J-Link is the default flash/debug runner, targeting `nRF52832_xxAA` over SWD
 at 1000 kHz. Power and VTref must come from the target board. The board's

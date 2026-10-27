@@ -4,7 +4,7 @@
  * deadlines without polling.
  */
 
-#include "monitor.h"
+#include "events.h"
 
 #include <zephyr/kernel.h>
 

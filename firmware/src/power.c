@@ -4,7 +4,8 @@
  * provide a rough voltage-based charge estimate and critical-voltage sampling protection.
  */
 
-#include "monitor.h"
+#include "power.h"
+#include "events.h"
 
 #include <errno.h>
 #include <zephyr/device.h>

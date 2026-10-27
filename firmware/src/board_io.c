@@ -3,10 +3,13 @@
  * @brief Manage board GPIOs: boot links, low-power pin states, D7 RGB, user button and debug TP.
  */
 
-#include "monitor.h"
+#include "board_io.h"
+#include "events.h"
 
 #include <errno.h>
 #include <zephyr/drivers/gpio.h>
+#include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
 #include <hal/nrf_gpio.h>
 
 static uint32_t boot_links;
@@ -27,8 +30,8 @@ uint32_t board_io_links(void)
 int board_io_init(void)
 {
     const struct device *const port = DEVICE_DT_GET(DT_NODELABEL(gpio0));
-    /* Button and debug TP remain disconnected until their templates are enabled. */
-    const gpio_pin_t unused[] = {2, 9, 10, 20, 22, 23, 24, 25, 28, 29};
+    /* Button is enabled separately; debug TP stays disconnected until explicitly enabled. */
+    const gpio_pin_t unused[] = {2, 9, 10, 20, 23, 24, 25, 28, 29};
     const struct gpio_dt_spec links[] = {
         GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), link1_gpios),
         GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), link2_gpios),
@@ -67,17 +70,84 @@ int board_io_init(void)
 static const struct gpio_dt_spec button =
     GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), user_button_gpios);
 static bool button_enabled;
+static struct gpio_callback button_callback;
+static atomic_t conditioning_request;
+/* Work handlers run serially on the system workqueue; the ISR only schedules debounce. */
+static bool button_pressed;
+static bool button_hold_fired;
+#define USER_BUTTON_DEBOUNCE_MS 30U
+
+/** @brief Check a debounced press at its hold deadline and notify the application once. */
+static void button_hold(struct k_work *work)
+{
+    ARG_UNUSED(work);
+    if (button_pressed && !button_hold_fired && gpio_pin_get_dt(&button) == 1) {
+        button_hold_fired = true;
+        atomic_set(&conditioning_request, 1);
+        events_notify();
+    }
+}
+K_WORK_DELAYABLE_DEFINE(button_hold_work, button_hold);
+
+/** @brief Debounce an edge, starting or cancelling the one-shot hold timer. */
+static void button_debounce(struct k_work *work)
+{
+    ARG_UNUSED(work);
+    int pressed = gpio_pin_get_dt(&button);
+    if (pressed < 0) {
+        button_pressed = false;
+        (void)k_work_cancel_delayable(&button_hold_work);
+        return;
+    }
+    if (pressed == 1 && !button_pressed) {
+        button_pressed = true;
+        button_hold_fired = false;
+        (void)k_work_reschedule(&button_hold_work, K_MSEC(USER_BUTTON_HOLD_MS));
+    } else if (pressed == 0) {
+        button_pressed = false;
+        button_hold_fired = false;
+        (void)k_work_cancel_delayable(&button_hold_work);
+    }
+}
+K_WORK_DELAYABLE_DEFINE(button_debounce_work, button_debounce);
+
+/** @brief Defer both button edges to debounce work; no GPIO polling loop is used. */
+static void button_edge(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
+{
+    ARG_UNUSED(dev);
+    ARG_UNUSED(cb);
+    ARG_UNUSED(pins);
+    (void)k_work_reschedule(&button_debounce_work, K_MSEC(USER_BUTTON_DEBOUNCE_MS));
+}
 
 /**
- * @brief Enable the button input without an internal pull-up or interrupt.
+ * @brief Enable the button input and PORT/SENSE wake interrupt without an internal pull-up.
  * @return 0 on success, or a negative GPIO error.
  */
 int user_button_init(void)
 {
+    if (button_enabled) { return 0; }
     if (!gpio_is_ready_dt(&button)) { return -ENODEV; }
     int ret = gpio_pin_configure_dt(&button, GPIO_INPUT);
-    if (ret == 0) { button_enabled = true; }
+    if (ret != 0) { return ret; }
+    gpio_init_callback(&button_callback, button_edge, BIT(button.pin));
+    ret = gpio_add_callback(button.port, &button_callback);
+    if (ret != 0) { return ret; }
+    ret = gpio_pin_interrupt_configure_dt(&button, GPIO_INT_EDGE_BOTH);
+    if (ret != 0) {
+        (void)gpio_remove_callback(button.port, &button_callback);
+        return ret;
+    }
+    button_enabled = true;
+    /* Handle a button already held at boot using the same debounce path. */
+    (void)k_work_reschedule(&button_debounce_work, K_MSEC(USER_BUTTON_DEBOUNCE_MS));
     return ret;
+}
+
+/** @brief Atomically consume the long-hold event produced by the workqueue. */
+bool user_button_take_conditioning_request(void)
+{
+    return atomic_set(&conditioning_request, 0) != 0;
 }
 
 /**
@@ -97,7 +167,17 @@ int user_button_read(void)
 int user_button_disable(void)
 {
     if (!gpio_is_ready_dt(&button)) { return -ENODEV; }
-    int ret = gpio_pin_configure(button.port, button.pin, GPIO_DISCONNECTED);
+    if (!button_enabled) { return 0; }
+    int ret = gpio_pin_interrupt_configure_dt(&button, GPIO_INT_DISABLE);
+    if (ret != 0) { return ret; }
+    (void)gpio_remove_callback(button.port, &button_callback);
+    struct k_work_sync debounce_sync, hold_sync;
+    (void)k_work_cancel_delayable_sync(&button_debounce_work, &debounce_sync);
+    (void)k_work_cancel_delayable_sync(&button_hold_work, &hold_sync);
+    button_pressed = false;
+    button_hold_fired = false;
+    atomic_clear(&conditioning_request);
+    ret = gpio_pin_configure(button.port, button.pin, GPIO_DISCONNECTED);
     if (ret == 0) { button_enabled = false; }
     return ret;
 }

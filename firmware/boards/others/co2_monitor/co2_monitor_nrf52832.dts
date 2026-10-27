@@ -150,8 +150,8 @@
     };
 };
 &gpio0 {
-    /* Use low-power PORT/SENSE events for the PMIC signals. */
-    sense-edge-mask = <0xc0000000>;
+    /* Use low-power PORT/SENSE events for P0.22 button and P0.30/31 PMIC signals. */
+    sense-edge-mask = <0xc0400000>;
 };
 &spi2 {
     compatible = "nordic,nrf-spim";

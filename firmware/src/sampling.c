@@ -3,7 +3,9 @@
  * @brief Manage sampling intervals, measurement results and bounded sensor recovery.
  */
 
-#include "monitor.h"
+#include "sampling.h"
+#include "diagnostics.h"
+#include "events.h"
 
 #include <errno.h>
 #include <zephyr/kernel.h>
@@ -44,6 +46,14 @@ int sampling_set_interval_ms(uint32_t requested_ms)
     atomic_set(&interval_ms, (atomic_val_t)requested_ms);
     events_notify();
     return 0;
+}
+
+/** @brief Classify the last-good reading using the shared age and measurement-error rule. */
+bool sampling_reading_stale(const struct monitor_reading *reading,
+                           const struct monitor_sensor_result *result, int64_t now_ms)
+{
+    return !reading->valid || result->measurement_error != 0 ||
+           now_ms - reading->timestamp_ms >= sampling_interval_ms();
 }
 
 /**

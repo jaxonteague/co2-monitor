@@ -3,7 +3,7 @@
  * @brief Acquire STCC4/SHT41 readings, run JP4 commissioning, and manage sleep and recovery.
  */
 
-#include "monitor.h"
+#include "sensors.h"
 
 #include <errno.h>
 #include <zephyr/device.h>
@@ -16,6 +16,9 @@
 
 static struct sensor_commission_status commissioning;
 static int64_t continuous_started;
+static bool conditioning_active;
+static bool conditioning_resume_continuous;
+static int64_t conditioning_ready_at;
 
 /** @brief Return elapsed uninterrupted run time without declaring calibration accuracy. */
 struct sensor_commission_status sensor_commission_status(void)
@@ -36,7 +39,8 @@ K_MUTEX_DEFINE(sensor_lock);
 #define STCC4_STOP_CONTINUOUS 0x3F86
 #define STCC4_READ_MEASUREMENT 0xEC05
 #define STCC4_CONDITIONING 0x29BC
-#define STCC4_CONDITIONING_WAIT_MS 24000U /* 22 s execution + 2 s settling. */
+#define STCC4_SELF_TEST 0x278C
+#define STCC4_SELF_TEST_WAIT_MS 360U
 BUILD_ASSERT(DT_PROP(DT_NODELABEL(co2_sensor), measurement_mode) == 1,
              "Sleep sequencing requires STCC4 single-shot mode");
 
@@ -90,12 +94,10 @@ static void wake_sensor(void)
     k_msleep(5);
 }
 
-/** @brief Condition and start a fresh uninterrupted 12-hour run; caller holds sensor_lock. */
-static int start_continuous(void)
+/** @brief Start a fresh uninterrupted continuous run after conditioning has finished. */
+static int begin_continuous(void)
 {
-    wake_sensor();
-    int ret = write_command(STCC4_CONDITIONING, STCC4_CONDITIONING_WAIT_MS);
-    if (ret == 0) { ret = write_command(STCC4_START_CONTINUOUS, 0); }
+    int ret = write_command(STCC4_START_CONTINUOUS, 0);
     commissioning.error = ret;
     if (ret == 0) {
         continuous_started = k_uptime_get();
@@ -104,6 +106,16 @@ static int start_continuous(void)
         /* Allow the first result to become available, including clock tolerance. */
         k_msleep(1150);
     }
+    return ret;
+}
+
+/** @brief Condition and start a fresh uninterrupted 12-hour run; caller holds sensor_lock. */
+static int start_continuous(void)
+{
+    wake_sensor();
+    int ret = write_command(STCC4_CONDITIONING, SENSOR_CONDITIONING_WAIT_MS);
+    if (ret == 0) { ret = begin_continuous(); }
+    commissioning.error = ret;
     return ret;
 }
 
@@ -157,12 +169,19 @@ int sensor_commission_start(bool enabled)
 }
 
 /**
- * @brief Check STCC4 readiness and place it in sleep mode without resetting calibration.
+ * @brief Initialize the sensor's low-power state at boot after native driver initialization.
  *
  * @return 0 on successful sleep setup, or a negative readiness, I2C, or unsupported error.
  */
 int sensor_init(void)
 {
+    return sensor_sleep();
+}
+
+/** @brief Stop commissioning if active and put the sensor to sleep, preserving ASC history. */
+int sensor_sleep(void)
+{
+    if (conditioning_active) { return -EBUSY; }
     if (!device_is_ready(sensor) || !i2c_is_ready_dt(&sensor_bus)) {
         return -ENODEV;
     }
@@ -171,6 +190,63 @@ int sensor_init(void)
     if (commissioning.active) { commissioning.restarts++; }
     int ret = stop_continuous();
     if (ret == 0) { ret = enter_sleep(); }
+    k_mutex_unlock(&sensor_lock);
+    return ret;
+}
+
+/** @brief Read a CRC-checked self-test status in idle mode, then attempt sleep on every path. */
+int sensor_selftest(struct sensor_selftest_result *result)
+{
+    if (result == NULL) { return -EINVAL; }
+    *result = (struct sensor_selftest_result){0};
+    if (conditioning_active || commissioning.active) { return -EBUSY; }
+    if (!device_is_ready(sensor) || !i2c_is_ready_dt(&sensor_bus)) { return -ENODEV; }
+    k_mutex_lock(&sensor_lock, K_FOREVER);
+    wake_sensor();
+    uint8_t bytes[3];
+    int ret = write_command(STCC4_SELF_TEST, STCC4_SELF_TEST_WAIT_MS);
+    if (ret == 0) { ret = i2c_read_dt(&sensor_bus, bytes, sizeof(bytes)); }
+    if (ret == 0 && crc8(bytes, 2, 0x31, 0xFF, false) != bytes[2]) { ret = -EBADMSG; }
+    if (ret == 0) {
+        result->status = sys_get_be16(bytes);
+        result->valid = true;
+    }
+    result->sleep_error = enter_sleep();
+    k_mutex_unlock(&sensor_lock);
+    return ret != 0 ? ret : result->sleep_error;
+}
+
+/** @brief Send conditioning in idle mode and release I2C while the sensor executes it. */
+int sensor_condition_begin(void)
+{
+    if (conditioning_active) { return -EBUSY; }
+    if (!device_is_ready(sensor) || !i2c_is_ready_dt(&sensor_bus)) { return -ENODEV; }
+    k_mutex_lock(&sensor_lock, K_FOREVER);
+    bool was_continuous = commissioning.active;
+    int ret = stop_continuous();
+    if (ret == 0) {
+        if (was_continuous) { commissioning.restarts++; }
+        wake_sensor();
+        ret = write_command(STCC4_CONDITIONING, 0);
+    }
+    if (ret == 0) {
+        conditioning_active = true;
+        conditioning_resume_continuous = commissioning.requested && !commissioning.complete;
+        conditioning_ready_at = k_uptime_get() + SENSOR_CONDITIONING_WAIT_MS;
+    }
+    k_mutex_unlock(&sensor_lock);
+    return ret;
+}
+
+/** @brief Restore continuous commissioning or sleep after the conditioning deadline. */
+int sensor_condition_finish(bool resume_commissioning)
+{
+    if (!conditioning_active) { return -EINVAL; }
+    if (k_uptime_get() < conditioning_ready_at) { return -EAGAIN; }
+    k_mutex_lock(&sensor_lock, K_FOREVER);
+    int ret = conditioning_resume_continuous && resume_commissioning ?
+              begin_continuous() : enter_sleep();
+    conditioning_active = false;
     k_mutex_unlock(&sensor_lock);
     return ret;
 }
@@ -193,6 +269,10 @@ int sensor_read(struct monitor_reading *reading,
     }
     *reading = (struct monitor_reading){0};
     *result = (struct monitor_sensor_result){0};
+    if (conditioning_active) {
+        result->measurement_error = -EBUSY;
+        return -EBUSY;
+    }
     struct sensor_value co2, temperature, humidity;
     if (!device_is_ready(sensor) || !i2c_is_ready_dt(&sensor_bus)) {
         result->measurement_error = -ENODEV;
@@ -278,6 +358,7 @@ int sensor_recover(int *bus_error)
 {
     if (bus_error == NULL) { return -EINVAL; }
     *bus_error = -ENOTSUP;
+    if (conditioning_active) { return -EBUSY; }
     if (!device_is_ready(sensor) || !i2c_is_ready_dt(&sensor_bus)) {
         return -ENODEV;
     }

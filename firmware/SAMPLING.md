@@ -45,7 +45,10 @@ UART diagnostics remain every five seconds on USB, reusing the latest reading
 and displaying `interval_ms`, `next_ms`, and `age_ms`. Automatic diagnostics never
 trigger extra STCC4 samples; the `sample` UART command explicitly requests one
 and starts a new interval, with a five-second minimum. Failed reads retain the
-last good reading, flagged stale. USB insertion/removal wakes the MCU via the
+last good reading, flagged stale. UART and epaper use the same freshness check
+in `sampling_reading_stale()`: invalid data, the latest measurement failing, or
+reading age >= the sampling interval. A sleep-command failure alone does not
+invalidate a successfully acquired reading. USB insertion/removal wakes the MCU via the
 nPM1300 interrupt. The MCU uses System ON low-power sleep and the external
 32.768 kHz crystal for RTC deadlines, with occasional kernel timer maintenance
 interrupts. Full board current still needs hardware measurement.
@@ -103,3 +106,38 @@ not validated five-minute measurement accuracy or sleep current on hardware.
 
 Reference: https://sensirion.com/resource/datasheet/STCC4
 Sections 1.1, 2.2 and 3.4.6..3.4.9.
+
+## User-button conditioning
+
+Hold S1 (P0.22) continuously for 10 seconds to request one conditioning cycle.
+The button uses its external PCB pull-up, both-edge low-power PORT/SENSE wake,
+30 ms software debounce, and a one-shot hold deadline. Short presses do nothing;
+release and press again to rearm. No periodic button polling or RGB indication
+is enabled. Requests during a cycle/notice are ignored, and critically low
+battery rejects a new cycle.
+
+The STCC4 conditioning command executes for 22 seconds, followed by two seconds
+of settling. The firmware releases I2C and continues the event-driven main loop
+and USB diagnostics during this wait. Normal sensor acquisition/recovery is
+paused. When conditioning finishes it takes a fresh reading and resumes the
+previous operating policy. If an unfinished JP4 commissioning run was interrupted,
+its 12-hour continuous timer restarts. No factory reset or forced calibration
+command is sent; ASC history is preserved.
+
+A successful request also powers/initializes the display if necessary and shows
+centered `CALIBRATING` using the existing footer font. The notice stays for 30
+seconds from completion of its physical refresh, then the normal screen is
+restored. These two explicit user-action refreshes bypass the automatic five-
+minute cadence; normal display operation resumes afterward. Full-refresh flashes
+are expected. UART `[conditioning]` reports active/cycles/rc/button_init_rc.
+
+Conditioning improves settling after inactivity. It does not establish a known
+CO2 concentration, guarantee a 400 ppm fresh-air result, or replace the first-use
+12-hour run. `CALIBRATING` is the requested UI label, not a claim of completed
+reference calibration. A persistent outdoor offset needs further diagnosis.
+
+Hardware checks: a short press and a 9-second hold must do nothing; a 10-second
+hold must trigger once even if held longer. Verify the notice remains about 30
+seconds and is replaced by fresh data, UART reports continue during the wait,
+and button wake works on battery without USB. Build checks cannot verify these
+physical timings or sensor accuracy.

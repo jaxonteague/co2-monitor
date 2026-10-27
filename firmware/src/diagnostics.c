@@ -4,7 +4,11 @@
  * power states.
  */
 
-#include "monitor.h"
+#include "diagnostics.h"
+#include "board_io.h"
+#include "events.h"
+#include "sampling.h"
+#include "watchdog.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -154,7 +158,7 @@ void diagnostics_startup(const struct monitor_diagnostic_status *status)
     usb_print("[config] sample_interval_ms=%u report_interval_ms=%u uart=115200_8N1 sensor_init_rc=%d status_rgb_init_rc=%d\r\n",
               sampling_interval_ms(), DIAGNOSTICS_REPORT_INTERVAL_MS,
               status->sensor_init_error, status->status_rgb_init_error);
-    usb_print("[config] charger=4200mV_240mA termination=10percent_24mA ntc=none fuel_gauge=disabled epaper=manual ble=deferred\r\n");
+    usb_print("[config] charger=4200mV_240mA termination=10percent_24mA ntc=none fuel_gauge=disabled epaper=uart_or_button ble=deferred\r\n");
     usb_print("[io] link1=%d link2=%d links=boot_only_disconnected\r\n",
               !!(board_io_links() & BIT(0)), !!(board_io_links() & BIT(1)));
     usb_print("[io] unused_mcu=disconnected init_rc=%d pmic_idle_rc=%d buck1=off ldsw1=off epaper_supply=manual\r\n",
@@ -165,7 +169,35 @@ void diagnostics_startup(const struct monitor_diagnostic_status *status)
               MONITOR_WATCHDOG_TIMEOUT_MS, status->watchdog_init_error);
     usb_print("[sleep] mode=system_on_low_power lfclk=external_32768Hz usb_wake=pmic_irq irq_rc=%d plw_rc=%d\r\n",
               status->power_irq_error, status->power_warning_error);
-    usb_print("[help] commands: status | sample | display | interval <5..600 seconds> | help\r\n");
+    usb_print("[help] commands: status | sample | selftest | display | interval <5..600 seconds> | help\r\n");
+}
+
+/** @brief Run an explicit diagnostic self-test and distinguish sensor faults from read errors. */
+static void run_selftest(void)
+{
+    struct sensor_selftest_result result;
+    int ret = sensor_selftest(&result);
+    if (ret == -EBUSY) {
+        usb_print("[selftest] busy; wait for conditioning or JP4 commissioning to finish\r\n");
+        return;
+    }
+    if (!result.valid) {
+        usb_print("[selftest] result=unavailable rc=%d crc_error=%d sleep_rc=%d\r\n",
+                  ret, ret == -EBADMSG, result.sleep_error);
+        return;
+    }
+    bool passed = result.status == 0 || result.status == SENSOR_SELFTEST_SHT_DISCONNECTED;
+    usb_print("[selftest] result=%s status=0x%04x rc=%d sleep_rc=%d\r\n",
+              passed ? "pass" : "fail", (unsigned int)result.status, ret, result.sleep_error);
+    usb_print("[selftest] supply_error=%d sht_connected=%d memory_error=%d debug_bits=0x%x unknown_bits=0x%04x\r\n",
+              !!(result.status & SENSOR_SELFTEST_SUPPLY_ERROR),
+              !(result.status & SENSOR_SELFTEST_SHT_DISCONNECTED),
+              !!(result.status & SENSOR_SELFTEST_MEMORY_MASK),
+              (unsigned int)(result.status & SENSOR_SELFTEST_DEBUG_MASK),
+              (unsigned int)(result.status & ~SENSOR_SELFTEST_KNOWN_MASK));
+    if (result.status & SENSOR_SELFTEST_SHT_DISCONNECTED) {
+        usb_print("[selftest] SHT41 expected on this board; check its connection/compensation even if the internal test passes\r\n");
+    }
 }
 
 /**
@@ -218,6 +250,9 @@ void diagnostics_report(const struct monitor_reading *reading,
               commissioning.restarts, commissioning.error, commissioning.complete);
     usb_print("[health] consecutive_measurement_failures=%u sleep_failures=%u power_read_failures=%u\r\n",
               status->consecutive_failures, status->sleep_failures, battery->read_failures);
+    usb_print("[conditioning] active=%d cycles=%u rc=%d button_init_rc=%d hold_ms=%u\r\n",
+              status->conditioning_active, status->conditioning_cycles,
+              status->conditioning_error, status->button_init_error, USER_BUTTON_HOLD_MS);
     usb_print("[recovery] pending=%d retries=%u/%u attempts=%u successes=%u exhausted=%u bus_rc=%d sync_rc=%d\r\n",
               status->recovery_pending, status->retries_used, MONITOR_SENSOR_MAX_RETRIES,
               status->recovery_attempts, status->recoveries_ok, status->recoveries_exhausted,
@@ -243,7 +278,7 @@ void diagnostics_report(const struct monitor_reading *reading,
         usb_print("[sensor] co2_ppm=%d temperature_mC=%d humidity_milli_pct=%d age_ms=%lld stale=%d\r\n",
                   reading->co2_ppm, reading->temperature_millic,
                   reading->humidity_millipercent, (long long)age,
-                  status->sensor.measurement_error != 0 || age >= sampling_interval_ms());
+                  sampling_reading_stale(reading, &status->sensor, now));
     } else {
         usb_print("[sensor] no_valid_reading\r\n");
     }
@@ -293,6 +328,10 @@ static uint32_t execute_command(int64_t last_sample_start)
     if (strcmp(command, "status") == 0) {
         return MONITOR_COMMAND_STATUS;
     }
+    if (strcmp(command, "selftest") == 0) {
+        run_selftest();
+        return MONITOR_COMMAND_STATUS;
+    }
     if (strcmp(command, "display") == 0) {
         usb_print("[command] display requested; minimum refresh interval_s=%u\r\n",
                   sensor_commission_status().active ? 300U : 30U);
@@ -311,7 +350,7 @@ static uint32_t execute_command(int64_t last_sample_start)
         return MONITOR_COMMAND_SAMPLE;
     }
     if (strcmp(command, "help") == 0) {
-        usb_print("[help] status | sample | display | interval <5..600 seconds> | help; interval is not saved across reset\r\n");
+        usb_print("[help] status | sample | selftest | display | interval <5..600 seconds> | help; interval is not saved across reset\r\n");
         return 0;
     }
     if (strncmp(command, "interval ", 9) == 0) {

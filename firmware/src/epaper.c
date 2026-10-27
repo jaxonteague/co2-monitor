@@ -6,7 +6,7 @@
  * and its clock after each refresh; deep sleep and rail cycling remain future work.
  */
 
-#include "monitor.h"
+#include "epaper.h"
 #include "epaper_layout.h"
 
 #include <errno.h>
@@ -135,6 +135,27 @@ static int draw_text(const char *text, uint8_t font, int16_t x, int16_t y)
     return cfb_draw_text(panel, text, x, y);
 }
 
+/** @brief Send a completed framebuffer and wait for the physical full refresh. */
+static int finish_frame(void)
+{
+    last_refresh = k_uptime_get();
+    int ret = cfb_framebuffer_finalize(panel);
+    if (ret == 0) { ret = wait_ready(); }
+    return ret;
+}
+
+/** @brief Show the requested conditioning notice immediately, even after a recent refresh. */
+int epaper_show_calibrating(void)
+{
+    if (!initialized) { return -EACCES; }
+    int ret = cfb_framebuffer_clear(panel, false);
+    if (ret == 0) {
+        ret = draw_text("CALIBRATING", footer_font, -1,
+                        (EPAPER_HEIGHT - EPAPER_FOOTER_HEIGHT) / 2);
+    }
+    return ret == 0 ? finish_frame() : ret;
+}
+
 /**
  * @brief Draw fixed unit labels without a border or title.
  * @return 0 on success, or a negative drawing error.
@@ -195,9 +216,11 @@ static void format_tenths(char *text, size_t size, int32_t milli)
  * @brief Compose live values and send one complete black/white frame, rate-limited to 30 seconds.
  * @param reading Last valid reading; invalid data is shown as dashes.
  * @param battery Latest battery/USB snapshot; percentage is explicitly approximate.
+ * @param stale Shared freshness classification for the last-good reading.
  * @return 0 on success, -EAGAIN if throttled, or a negative drawing/driver error.
  */
-int epaper_update(const struct monitor_reading *reading, const struct battery_status *battery)
+int epaper_update(const struct monitor_reading *reading, const struct battery_status *battery,
+                  bool stale)
 {
     if (reading == NULL || battery == NULL) { return -EINVAL; }
     if (!initialized) { return -EACCES; }
@@ -230,15 +253,11 @@ int epaper_update(const struct monitor_reading *reading, const struct battery_st
         snprintf(text, sizeof(text), "BAT %u%%", battery->rough_percent);
     } else { snprintf(text, sizeof(text), "BAT --%%"); }
     if (ret == 0) { ret = draw_text(text, footer_font, EPAPER_FOOTER_X, EPAPER_FOOTER_Y); }
-    bool stale = !reading->valid || now - reading->timestamp_ms > 2LL * sampling_interval_ms();
     const char *note = co2_out_of_range ? "RANGE" :
                        stale ? "STALE" : co2_label(reading->co2_ppm);
     int16_t note_x = EPAPER_FOOTER_RIGHT - strlen(note) * EPAPER_FOOTER_CELL_WIDTH;
     if (ret == 0) { ret = draw_text(note, footer_font, note_x, EPAPER_FOOTER_Y); }
     if (ret != 0) { return ret; }
     /* Use OTP full-refresh waveforms. No partial profile is enabled. */
-    last_refresh = now;
-    ret = cfb_framebuffer_finalize(panel);
-    if (ret == 0) { ret = wait_ready(); }
-    return ret;
+    return finish_frame();
 }
