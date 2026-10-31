@@ -47,11 +47,6 @@ void app_init(void)
     app.status.power_idle_init_error = power_idle_init();
     app.status.power_init_error = power_init();
     app.status.power_irq_error = power_interrupts_init(&app.status.power_warning_error);
-    if (app.status.sensor_init_error == 0) {
-        app.status.sensor_init_error = sensor_commission_start(
-            app.status.board_io_init_error == 0 &&
-            (board_io_links() & BOARD_LINK_COMMISSIONING) != 0);
-    }
 }
 
 /**
@@ -183,6 +178,20 @@ static void process_conditioning(void)
     }
 }
 
+/** @brief Execute the explicit UART reset request without tying calibration to boot links. */
+static void process_factory_reset(uint32_t commands)
+{
+    if (!(commands & MONITOR_COMMAND_FACTORY_RESET)) { return; }
+    app.status.factory_reset_attempted = true;
+    app.status.factory_reset_error = app.battery.critical ? -EACCES : sensor_factory_reset();
+    if (app.status.factory_reset_error != -EBUSY && app.status.factory_reset_error != -EACCES) {
+        /* The reset may have executed even when its reply was lost or corrupt. */
+        app.reading.valid = false;
+        app.status.last_sample_start = -1;
+        app.status.recovery_pending = false;
+    }
+}
+
 /**
  * @brief Run due scheduled, manual or recovery sampling unless battery policy pauses it.
  * @param commands UART command action flags from this iteration.
@@ -265,6 +274,7 @@ void app_process(void)
     check_battery(now);
     process_conditioning();
     uint32_t commands = diagnostics_commands(app.connected, app.status.last_sample_start);
+    process_factory_reset(commands);
     uint32_t previous_attempts = app.status.attempts;
     sample_if_due(commands);
     update_display(commands, previous_attempts != app.status.attempts);

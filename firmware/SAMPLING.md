@@ -61,25 +61,31 @@ thresholds, watchdog behaviour and MCU idle sleep details.
 
 ## Calibration and hardware validation
 
-### JP4 first-use commissioning
+### UART factory reset and first-use commissioning
 
-With power removed, bridge **JP4 (LINK2, P0.26)**, then power the board from USB.
-JP4 is checked once at boot with the other links; its pull-up and input buffer
-are then disconnected. An open JP4 keeps normal single-shot operation.
+Connect USB UART and send `factory_reset`. JP4 no longer selects commissioning;
+both solder links are still read once for diagnostics and then disconnected.
+Normal single-shot operation is always selected at MCU boot.
 
-When fitted, JP4 selects a conditioning command (22 seconds execution plus two
-seconds settling), followed by **12 uninterrupted hours of continuous 1 Hz
+The command wakes the STCC4, sends its dedicated factory-reset command 0x3632,
+waits 90 ms and checks the response word and CRC. Only a CRC-valid zero response
+permits commissioning to start. This clears learned ASC/FRC history while retaining
+the original factory calibration. No general-call reset is sent on the shared bus.
+It then runs conditioning (22 seconds execution plus two seconds settling),
+followed by **12 uninterrupted hours of continuous 1 Hz
 measurement inside the STCC4**. The MCU reads the latest result every five
 minutes and sleeps between application events. The display, once activated
 using `display`, refreshes at most once every five minutes. USB diagnostics
-continue every five seconds without taking extra sensor readings.
+continue every five seconds without taking extra sensor readings, after an initial
+approximately 25-second pause while reset/conditioning/startup completes.
 
-`[commissioning]` reports JP4 selection, active/run_complete, elapsed/remaining
+`[factory_reset]` reports reset verification and the command return code.
+`[commissioning]` reports the UART request, active/run_complete, elapsed/remaining
 seconds, restart count and the last mode/read error. `run_complete=1` means
 the timed run ended, not that accuracy or fresh-air exposure was verified.
 Sensirion requires fresh-air exposure at approximately 400 ppm afterward;
 use sheltered outdoor air away from breath/exhaust and avoid condensation.
-No forced recalibration or factory reset is performed.
+No forced recalibration to an assumed CO2 concentration is performed.
 
 At the first scheduled read after 12 hours, firmware stops continuous mode,
 waits 1.2 seconds, and returns to normal single-shot/sleep operation. No extra
@@ -91,9 +97,14 @@ While active, `sample` and interval changes are rejected, preserving the
 five-minute readout/display cadence. A sensor recovery restarts the full run
 conservatively. Critical battery pauses it; resumed operation starts a fresh
 12-hour timer. Supply-warning recovery also invalidates the previous timer.
-Use USB for commissioning. No completion flag is saved in MCU flash: a reset
-with JP4 still fitted starts another full run. Remove JP4 with power off after
-completion, then reboot for ordinary use. ASC state is retained in the sensor.
+Factory-reset requests during conditioning or an active run return busy; a critical
+battery rejects the request too. Recovery and critical-battery resume restart the
+timer without issuing another factory reset.
+Use USB for commissioning. No request/completion flag is saved in MCU flash:
+an MCU reset cancels the run and boots into ordinary sampling without issuing
+a factory reset. Starting another run requires the explicit UART command again.
+After normal completion no reboot or link change is needed; ASC state is retained
+in the sensor.
 
 Build validation cannot verify the 12-hour physical sensor run or accuracy;
 these require a hardware commissioning test and fresh-air exposure.
@@ -120,7 +131,7 @@ The STCC4 conditioning command executes for 22 seconds, followed by two seconds
 of settling. The firmware releases I2C and continues the event-driven main loop
 and USB diagnostics during this wait. Normal sensor acquisition/recovery is
 paused. When conditioning finishes it takes a fresh reading and resumes the
-previous operating policy. If an unfinished JP4 commissioning run was interrupted,
+previous operating policy. If an unfinished UART commissioning run was interrupted,
 its 12-hour continuous timer restarts. No factory reset or forced calibration
 command is sent; ASC history is preserved.
 

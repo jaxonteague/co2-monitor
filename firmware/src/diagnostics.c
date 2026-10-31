@@ -169,7 +169,7 @@ void diagnostics_startup(const struct monitor_diagnostic_status *status)
               MONITOR_WATCHDOG_TIMEOUT_MS, status->watchdog_init_error);
     usb_print("[sleep] mode=system_on_low_power lfclk=external_32768Hz usb_wake=pmic_irq irq_rc=%d plw_rc=%d\r\n",
               status->power_irq_error, status->power_warning_error);
-    usb_print("[help] commands: status | sample | selftest | display | interval <5..600 seconds> | help\r\n");
+    usb_print("[help] commands: status | sample | selftest | factory_reset | display | interval <5..600 seconds> | help\r\n");
 }
 
 /** @brief Run an explicit diagnostic self-test and distinguish sensor faults from read errors. */
@@ -178,7 +178,7 @@ static void run_selftest(void)
     struct sensor_selftest_result result;
     int ret = sensor_selftest(&result);
     if (ret == -EBUSY) {
-        usb_print("[selftest] busy; wait for conditioning or JP4 commissioning to finish\r\n");
+        usb_print("[selftest] busy; wait for conditioning or commissioning to finish\r\n");
         return;
     }
     if (!result.valid) {
@@ -242,12 +242,16 @@ void diagnostics_report(const struct monitor_reading *reading,
               sampling_interval_ms(), (long long)next, status->attempts,
               status->samples_ok, status->samples_failed);
     struct sensor_commission_status commissioning = sensor_commission_status();
-    usb_print("[commissioning] jp4=%d active=%d run_complete=%d elapsed_s=%u remaining_s=%u restarts=%u rc=%d fresh_air_required=%d\r\n",
+    usb_print("[commissioning] requested=%d active=%d run_complete=%d elapsed_s=%u remaining_s=%u restarts=%u rc=%d fresh_air_required=%d\r\n",
               commissioning.requested, commissioning.active, commissioning.complete,
               commissioning.elapsed_ms / 1000U,
               commissioning.requested ?
                   (SENSOR_COMMISSION_DURATION_MS - commissioning.elapsed_ms) / 1000U : 0U,
               commissioning.restarts, commissioning.error, commissioning.complete);
+    if (status->factory_reset_attempted) {
+        usb_print("[factory_reset] verified=%d rc=%d\r\n",
+                  commissioning.reset_verified, status->factory_reset_error);
+    }
     usb_print("[health] consecutive_measurement_failures=%u sleep_failures=%u power_read_failures=%u\r\n",
               status->consecutive_failures, status->sleep_failures, battery->read_failures);
     usb_print("[conditioning] active=%d cycles=%u rc=%d button_init_rc=%d hold_ms=%u\r\n",
@@ -332,6 +336,10 @@ static uint32_t execute_command(int64_t last_sample_start)
         run_selftest();
         return MONITOR_COMMAND_STATUS;
     }
+    if (strcmp(command, "factory_reset") == 0) {
+        usb_print("[command] factory_reset requested; clears ASC/FRC history, then starts 12h continuous run; allow 25 seconds\r\n");
+        return MONITOR_COMMAND_FACTORY_RESET;
+    }
     if (strcmp(command, "display") == 0) {
         usb_print("[command] display requested; minimum refresh interval_s=%u\r\n",
                   sensor_commission_status().active ? 300U : 30U);
@@ -350,7 +358,7 @@ static uint32_t execute_command(int64_t last_sample_start)
         return MONITOR_COMMAND_SAMPLE;
     }
     if (strcmp(command, "help") == 0) {
-        usb_print("[help] status | sample | selftest | display | interval <5..600 seconds> | help; interval is not saved across reset\r\n");
+        usb_print("[help] status | sample | selftest | factory_reset | display | interval <5..600 seconds> | help; interval is not saved across reset\r\n");
         return 0;
     }
     if (strncmp(command, "interval ", 9) == 0) {

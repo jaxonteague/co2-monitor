@@ -1,6 +1,6 @@
 /**
  * @file sensors.h
- * @brief Declare STCC4 acquisition, sleep, recovery and JP4 commissioning.
+ * @brief Declare STCC4 acquisition, sleep, recovery and UART commissioning.
  */
 
 #ifndef CO2_SENSORS_H
@@ -15,6 +15,7 @@ struct sensor_commission_status {
     bool requested;
     bool active;
     bool complete; /* Timed run finished; fresh-air exposure is still required. */
+    bool reset_verified; /* Factory reset returned zero with a valid CRC. */
     uint32_t elapsed_ms;
     uint32_t restarts;
     int error;
@@ -56,7 +57,7 @@ int sensor_init(void);
 
 /**
  * @brief Stop continuous operation and put STCC4 to sleep without clearing ASC history.
- * An unfinished JP4 run restarts on the next allowed reading.
+ * An unfinished UART-requested run restarts on the next allowed reading without a factory reset.
  * @return Zero on successful sleep, or a negative readiness/I2C error.
  */
 int sensor_sleep(void);
@@ -75,11 +76,12 @@ int sensor_condition_begin(void);
 int sensor_condition_finish(bool resume_commissioning);
 
 /**
- * @brief Select JP4 commissioning at boot and start conditioning/continuous operation.
- * @param enabled True only when the boot link read succeeded and JP4 was fitted.
- * @return Zero on success, or a negative sensor/I2C error.
+ * @brief Verify a factory reset, condition the sensor and start a 12-hour continuous run.
+ * Clears ASC/FRC history. Blocks for about 25 seconds during reset/conditioning/startup.
+ * @return Zero on success, -EBUSY during conditioning/commissioning, -EBADMSG on bad CRC,
+ * or a negative sensor/I2C error. A failed reset never starts continuous operation.
  */
-int sensor_commission_start(bool enabled);
+int sensor_factory_reset(void);
 
 /** @brief Return commissioning progress; called from the application thread. */
 struct sensor_commission_status sensor_commission_status(void);

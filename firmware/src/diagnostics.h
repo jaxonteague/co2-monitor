@@ -15,6 +15,7 @@
 #define MONITOR_COMMAND_STATUS 1U
 #define MONITOR_COMMAND_SAMPLE 2U
 #define MONITOR_COMMAND_DISPLAY 4U
+#define MONITOR_COMMAND_FACTORY_RESET 8U
 
 struct monitor_diagnostic_status {
     int64_t last_sample_start;
@@ -30,6 +31,8 @@ struct monitor_diagnostic_status {
     bool conditioning_active;
     uint32_t conditioning_cycles;
     int conditioning_error;
+    bool factory_reset_attempted;
+    int factory_reset_error;
     int power_idle_init_error;
     int power_init_error;
     bool epaper_active;

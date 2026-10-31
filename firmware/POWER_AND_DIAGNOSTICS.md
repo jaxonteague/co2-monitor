@@ -33,7 +33,8 @@ Send lowercase commands with CR, LF, or CRLF line endings at 115200 baud, 8N1:
 | Command | Behaviour |
 |---|---|
 | `status` | Refresh PMIC readings and print a report immediately |
-| `selftest` | Run a CRC-checked STCC4 self-test, decode fault flags, and return the sensor to sleep; busy during conditioning/JP4 commissioning |
+| `selftest` | Run a CRC-checked STCC4 self-test, decode fault flags, and return the sensor to sleep; busy during conditioning/commissioning |
+| `factory_reset` | Clear sensor ASC/FRC history, verify reset success, condition, and start 12 continuous hours; allow about 25 seconds initially. Busy during conditioning/commissioning, rejected on critical battery. |
 | `sample` | Take a single-shot sample now, then print a report; requires at least 5 seconds since the last sample start |
 | `display` | Power/initialize the SSD1681 and draw the current screen; subsequent sample attempts update it. Automatic refreshes stay five minutes apart; explicit display commands retain a 30-second minimum outside commissioning. |
 | `interval 300` | Set sampling interval in integer seconds, 5..600; reports the new value |
@@ -258,7 +259,8 @@ At boot, P0.02/09/10/23/24/25/28/29 are explicitly configured with
 `GPIO_DISCONNECTED`: input buffers and output drivers disconnected, pulls and
 GPIO sensing disabled. NFC pin use is disabled so P0.09/10 are ordinary GPIOs.
 Link 1 (P0.27/JP3) and Link 2 (P0.26/JP4) have internal pull-ups and are active-low
-inputs. A fitted link to ground draws current through its pull-up.
+inputs, read once at boot for diagnostics and then disconnected. Neither selects
+commissioning or resets the sensor; that is controlled by UART `factory_reset`.
 
 nPM1300 GPIO3/4 are unconnected and configured as fixed low outputs, without
 pulls or debounce. BUCK1/VOUT1, unused LSIN1/LSOUT1 (tied to ground), and
@@ -314,6 +316,34 @@ state, last error and button setup result. Normal sensor sampling pauses while
 the sensor executes the command; USB reporting continues. The screen returns
 to current readings afterward. This is conditioning, without a forced CO2
 reference adjustment or factory reset. See `SAMPLING.md` for details and tests.
+
+## UART factory reset and commissioning
+
+Send `factory_reset` once to clear STCC4 ASC/FRC history and start a 12-hour
+continuous run. The command checks a CRC-valid zero response to 0x3632 after
+90 ms; a failed/invalid response never starts the run. Conditioning and first
+measurement readiness add about 25 seconds before diagnostics resume.
+Use `status` to check:
+
+```text
+[factory_reset] verified=1 rc=0
+[commissioning] requested=1 active=1 run_complete=0 elapsed_s=... remaining_s=... restarts=0 rc=0 fresh_air_required=0
+```
+
+No solder link is required. The sensor measures internally every second; MCU
+readout and active display refresh remain five-minute operations. After the
+12-hour run it returns to single-shot/sleep automatically. `run_complete=1`
+reports elapsed operation, not verified calibration accuracy; fresh-air exposure
+is still required. Recovery restarts the timer without repeating the reset.
+An MCU reboot forgets the run request and does not automatically factory-reset.
+See `SAMPLING.md` for details.
+
+Hardware acceptance: confirm neither link starts a run at boot; issue
+`factory_reset` and verify `verified=1 rc=0` and `active=1`; check a second command
+returns `rc=-16` without restarting the timer. Check the five-minute readout/display
+cadence and eventual 12-hour completion. Test reset NACK, bad CRC and nonzero
+response using a sensor fault fixture; none may start continuous mode. Confirm
+recovery never sends another 0x3632. These paths require hardware validation.
 
 ## STCC4 self-test
 

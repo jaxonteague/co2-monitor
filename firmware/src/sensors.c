@@ -1,6 +1,6 @@
 /**
  * @file sensors.c
- * @brief Acquire STCC4/SHT41 readings, run JP4 commissioning, and manage sleep and recovery.
+ * @brief Acquire STCC4/SHT41 readings, run UART commissioning, and manage sleep and recovery.
  */
 
 #include "sensors.h"
@@ -41,6 +41,8 @@ K_MUTEX_DEFINE(sensor_lock);
 #define STCC4_CONDITIONING 0x29BC
 #define STCC4_SELF_TEST 0x278C
 #define STCC4_SELF_TEST_WAIT_MS 360U
+#define STCC4_FACTORY_RESET 0x3632
+#define STCC4_FACTORY_RESET_WAIT_MS 90U
 BUILD_ASSERT(DT_PROP(DT_NODELABEL(co2_sensor), measurement_mode) == 1,
              "Sleep sequencing requires STCC4 single-shot mode");
 
@@ -156,14 +158,26 @@ static int32_t to_milliunits(const struct sensor_value *value)
     return value->val1 * 1000 + value->val2 / 1000;
 }
 
-/** @brief Select the boot-time commissioning request and start it without erasing ASC history. */
-int sensor_commission_start(bool enabled)
+/** @brief Verify the explicit reset command before conditioning and starting commissioning. */
+int sensor_factory_reset(void)
 {
-    commissioning = (struct sensor_commission_status){.requested = enabled};
-    if (!enabled) { return 0; }
+    if (conditioning_active || commissioning.active) { return -EBUSY; }
     if (!device_is_ready(sensor) || !i2c_is_ready_dt(&sensor_bus)) { return -ENODEV; }
     k_mutex_lock(&sensor_lock, K_FOREVER);
-    int ret = start_continuous();
+    commissioning = (struct sensor_commission_status){0};
+    wake_sensor();
+    uint8_t bytes[3];
+    int ret = write_command(STCC4_FACTORY_RESET, STCC4_FACTORY_RESET_WAIT_MS);
+    if (ret == 0) { ret = i2c_read_dt(&sensor_bus, bytes, sizeof(bytes)); }
+    if (ret == 0 && crc8(bytes, 2, 0x31, 0xFF, false) != bytes[2]) { ret = -EBADMSG; }
+    if (ret == 0 && sys_get_be16(bytes) != 0) { ret = -EIO; }
+    if (ret == 0) {
+        commissioning.reset_verified = true;
+        ret = start_continuous();
+        commissioning.requested = ret == 0;
+    }
+    if (ret != 0) { (void)enter_sleep(); }
+    commissioning.error = ret;
     k_mutex_unlock(&sensor_lock);
     return ret;
 }

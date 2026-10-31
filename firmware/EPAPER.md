@@ -78,7 +78,7 @@ Outside commissioning, an explicit `display` command can refresh sooner, subject
 to the driver's 30-second minimum gap. During commissioning that command also
 respects five-minute spacing. `update_rc=-11` means driver throttling, not a
 sensor fault. Changing `interval` for a sensor test does not speed up automatic
-panel refreshes. See `SAMPLING.md` for JP4 operation.
+panel refreshes. See `SAMPLING.md` for UART commissioning.
 After reset, activation is explicit again: UART `display` or a 10-second button
 hold for conditioning. No automatic boot display is enabled. Conditioning shows
 centered CALIBRATING for 30 seconds, then restores the normal screen; these two

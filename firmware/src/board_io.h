@@ -9,8 +9,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* JP4 connects LINK2 / P0.26 to ground; sampled only at boot. */
-#define BOARD_LINK_COMMISSIONING (1U << 1)
 #define USER_BUTTON_HOLD_MS 10000U
 
 /**

@@ -6,9 +6,11 @@
 - `monitor.h`: shared sensor reading only. Each module declares its own API,
   settings and state types in its matching header (`sensors.h`, `power.h`,
   `sampling.h`, `diagnostics.h`, `epaper.h`, `board_io.h`, `events.h`, `watchdog.h`).
-- `sensors.c` / `sensors.h`: STCC4/SHT41 readout and JP4 commissioning.
+- `sensors.c` / `sensors.h`: STCC4/SHT41 readout and UART factory-reset/commissioning.
   `sensor_init()` establishes the boot state; `sensor_sleep()` explicitly stops
   continuous operation and sleeps for critical battery/power recovery handling.
+  `factory_reset` verifies the sensor reset, conditions it and starts the 12-hour
+  run. Boot links have no commissioning role and a reboot never erases calibration.
 - `epaper.c`: manually activated SSD1681/CFB display, procedural frame and live values.
   `epaper_layout.h` holds editable coordinates and full-refresh timing.
   `epaper_font.c` stores the generated fixed-size CO2 digit font in flash.
