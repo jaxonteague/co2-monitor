@@ -6,6 +6,10 @@
 
 # Future KiCad automatic backups
 **/*-backups/
+~*.lck
+*.kicad_pcb-bak
+*.kicad_sch-bak
+*.kicad_pro-bak
 
 # Generated firmware builds
 firmware/build*/
@@ -27,6 +31,20 @@ firmware/out/
 *.pyc
 **/.cache/
 **/.codex/
+
+# Operating-system files, editor recovery files and local Python environments
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+*.tmp
+**/.venv/
+**/venv/
+**/.pytest_cache/
+**/.ruff_cache/
+**/.west/
 
 # Temporary PCB reports, legacy saves and local component database
 **/tmp*.rpt
@@ -51,3 +69,5 @@ firmware/out/
 *.key
 *.p12
 *.pfx
+*.jks
+*.keystore

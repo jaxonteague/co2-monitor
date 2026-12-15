@@ -1,27 +1,23 @@
 # CO2 monitor firmware
 
-Minimal nRF Connect SDK / Zephyr UART bring-up for the BMD-300 (nRF52832,
-512 KiB flash / 64 KiB RAM). Successfully compiled with nRF Connect SDK
-v3.4.1 (Zephyr 4.4.2). The custom board target is `co2_monitor/nrf52832`;
-sensor/UART/PMIC operation has initial hardware validation. Display support
-is available for controlled bring-up; see [EPAPER.md](EPAPER.md).
+C firmware for the BMD-300 (nRF52832, 512 KiB flash / 64 KiB RAM), built with
+nRF Connect SDK v3.4.1 (Zephyr 4.4.2). The custom board target is
+`co2_monitor/nrf52832`. Sensor readout, UART, PMIC and epaper operation have
+initial hardware validation; CO2 accuracy remains under investigation.
+See the [project overview](../README.md) for board photos and hardware details.
 
 ## Install and open
 
-1. Open `C:\Projects\co2-monitor\firmware\co2-monitor.code-workspace`
-   in VS Code. Nordic requires an application path without whitespace.
-   `C:\Projects\co2-monitor` is a Windows junction to the original Desktop
-   project, so edits through either path affect the same files. Always use
-   the space-free path for Nordic applications, terminals and build folders.
-   All firmware editor configuration is kept inside `firmware`.
-   The workspace also opens the installed `C:\ncs\v3.4.1` SDK as a second
-   folder so Nordic can discover its west workspace even if CMake registry
-   discovery fails. This references the SDK in place; it does not copy it
-   into the project. The existing build has explicit local Nordic SDK and
-   toolchain metadata in `build/.vscode-nrf-connect.json`.
+1. Clone the repository to a path without spaces, for example
+   `C:\Projects\co2-monitor`, and open `firmware/co2-monitor.code-workspace`
+   in VS Code. The supplied firmware workspace uses that application path and
+   an SDK at `C:\ncs\v3.4.1`; adjust its paths if your installation differs.
+   The SDK is referenced in place and is not part of this repository.
+   On the original development PC, the space-free project path is a junction
+   to the Desktop checkout. Continue using that path for Nordic builds.
 2. Open Nordic's nRF Connect sidebar, then **Install SDK** / **Manage SDKs**.
-3. Install a stable SDK release and its matching toolchain together. Prefer
-   the pre-packaged installation at `C:\ncs`; avoid preview releases.
+3. Install **nRF Connect SDK v3.4.1** and its matching toolchain for the
+   configuration validated here. Other versions require a fresh build and review.
 4. Add this `firmware` folder as an existing application.
 5. Add a build configuration using **`co2_monitor/nrf52832`**. The custom
    board is in `boards/others/co2_monitor`; the firmware workspace is its board
@@ -41,11 +37,10 @@ west flash -d build --runner jlink
 Use a compatible SWD probe (for example J-Link or an appropriate Nordic DK).
 This project uses a **SEGGER J-Link EDU Mini**. Install the J-Link Software
 and Documentation Pack, which includes Commander, GDB Server and RTT tools.
-J-Link 9.84 was installed on this PC at `C:\Users\jaxon\SEGGER\JLink`.
-The workspace terminal PATH and Cortex-Debug GDB server path point there.
-Reload VS Code and open a new terminal after this change. Commander starts
-successfully, but no probe was detected during setup; hardware communication
-has not been verified yet. Existing SEGGER USB drivers are registered in Windows.
+The supplied workspace expects J-Link under `%USERPROFILE%\SEGGER\JLink`;
+adjust its terminal PATH and Cortex-Debug GDB server path if necessary.
+Reload VS Code and open a new terminal after changing these paths.
+Flashing through the project's EDU Mini has been verified with J-Link 9.84.
 In nRF Connect, select the EDU Mini in Connected Devices and use the build
 configuration's Debug action. Select `debug.conf` as an extra Kconfig fragment
 for a debug build, then rebuild. The target is `nRF52832_xxAA`, interface SWD.
@@ -80,19 +75,23 @@ See `POWER_AND_DIAGNOSTICS.md` for battery settings and report format.
 
 ## Next firmware stages
 
-See `PERIPHERALS.md` for the optional native-driver configuration already added
-for STCC4 and nPM1300. The 200 x 200 SSD1681 display is enabled for explicit
+See `PERIPHERALS.md` for native-driver configuration for STCC4 and nPM1300.
+The 200 x 200 SSD1681 display is enabled for explicit
 activation with the UART `display` command. It does not initialize automatically
 at boot. See `EPAPER.md` for the first layout and graphics workflow.
 
-- Validate the custom board pin routing, crystal and SWD connection on hardware.
 - Add the M24512 EEPROM driver to the existing shared I2C bus.
-- Validate STCC4/SHT41 readout and nPM1300 voltage/USB reporting on hardware.
+- Investigate CO2 accuracy and validate commissioning under controlled conditions.
+- Measure board sleep current and battery life.
 - Validate the configured 4.2V/240mA charging with 24mA termination on hardware. No NTC is fitted;
   see `POWER_AND_DIAGNOSTICS.md` for settings and limitations.
 - Use rough voltage-based battery percentage; model-based fuel gauging is
   intentionally excluded. No external battery ADC divider is needed.
-- Validate the initial display layout, BUSY polarity and SSD1681 OTP refresh settings.
-- Add BLE and power management after basic board bring-up works.
+- Evaluate further epaper power savings and refresh behaviour.
+- Add BLE after the sensing and power behaviour are validated.
 
-Periodic USB diagnostics are for bring-up; full low-power operation is future work.
+Normal sampling is every five minutes, with STCC4 sleep and event-driven MCU
+System ON sleep between work. Diagnostics run while USB is present. UART
+`factory_reset` verifies the sensor reset and starts 12-hour commissioning;
+JP4 has no commissioning role. See [SAMPLING.md](SAMPLING.md) and
+[POWER_AND_DIAGNOSTICS.md](POWER_AND_DIAGNOSTICS.md) before using that command.
