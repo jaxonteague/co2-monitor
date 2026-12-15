@@ -1,9 +1,9 @@
 ﻿/**
  * @file epaper.c
  * @brief Draw a 200x200 SSD1681 screen using native Zephyr CFB and full refreshes.
- * Activation is explicit via the UART display command; subsequent samples refresh the screen.
+ * UART display requests or button conditioning activate the panel; samples request refreshes.
  * LSOUT2 stays enabled after activation. The driver disables high-voltage analog circuitry
- * and its clock after each refresh; deep sleep and rail cycling remain future work.
+ * and its clock after each refresh. Panel deep sleep and rail cycling are not implemented.
  */
 
 #include "epaper.h"

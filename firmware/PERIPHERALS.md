@@ -1,51 +1,31 @@
-# Native peripheral drivers
+# Peripheral integration
 
-The installed nRF Connect SDK v3.4.1 includes STCC4, SSD16XX and nPM13xx
-drivers. No extra downloaded sensor libraries or west workspace are needed.
+The firmware uses the STCC4, SSD16xx and nPM13xx drivers supplied with
+nRF Connect SDK v3.4.1. No additional sensor-library repositories are required.
 
-The single normal configuration includes the PMIC and sensor drivers in
-`prj.conf` and enables their devices in `app.overlay`. No extra fragments are
-required. In Nordic's Add Build Configuration dialog, select:
+| Component | Interface | Integration |
+| --- | --- | --- |
+| STCC4 | I2C, 0x64 | Native single-shot driver; continuous commissioning and maintenance commands in `sensors.c` |
+| SHT41 | STCC4's dedicated I2C bus, 0x44 | Temperature and humidity read through STCC4 |
+| nPM1300 | I2C, 0x6B | Native MFD, charger, regulator, GPIO and LED drivers |
+| SSD1681 | SPI, 1 MHz | Native display driver and monochrome Character Framebuffer |
+| M24512 EEPROM | Shared I2C bus | Hardware fitted; firmware support deferred |
 
-- Board: `co2_monitor/nrf52832`
-- Build directory: `build`
+Shared I2C runs at 400 kHz on P0.11/P0.12. The display uses SPI2 without MISO.
+Physical connections are defined in the custom board devicetree; driver selection
+and application policy are in `prj.conf` and `app.overlay`.
 
-Or use an SDK-enabled nRF Connect terminal from the space-free firmware path:
+STCC4 obtains temperature and humidity compensation from the attached SHT41.
+Pressure compensation remains at the sensor default; no pressure sensor or
+runtime pressure update is implemented.
 
-```powershell
-west build -b co2_monitor/nrf52832 -d build .
-```
+The nPM1300 supplies the main 3.0 V rail from BUCK2. Charging is configured for
+4.2 V, 240 mA and 10% termination. Battery voltage comes from the PMIC;
+the MCU ADC and model-based fuel gauging are unused.
 
-The application fetches STCC4 CO2/temperature/humidity and nPM1300 battery
-voltage. UART diagnostics and commands are gated by PMIC USB power presence.
-Epaper SPI/DBI/panel drivers are compiled but initialization is deferred until
-the UART `display` command enables the supply. See `EPAPER.md` for layout/design
-and first-image validation.
-See `POWER_AND_DIAGNOSTICS.md` for commands, timing and battery settings.
-STCC4 now sleeps between five-minute single-shot samples; see `SAMPLING.md`.
+The display supply and SPI/DBI/panel initialization are deferred until a UART
+display request or button-conditioning action. Refreshes use the controller's
+full-refresh OTP settings; partial refresh is not implemented.
 
-| Component | Integration | Application API |
-|---|---|---|
-| STCC4 | Native driver at I2C address 0x64; single-shot mode | `sensor_sample_fetch()` and `sensor_channel_get()` |
-| SHT41 | Controlled by STCC4 on its separate sensor bus | Read temperature and humidity through STCC4 |
-| nPM1300 | MFD, charger measurement and BUCK2 regulator drivers at 0x6b | Sensor and regulator APIs |
-| SSD1681 | Native driver; manual activation and full refresh | Zephyr display API and character framebuffer |
-
-Shared I2C is configured at 400 kHz on P0.11/P0.12. Display pins follow
-the schematic: SCK P0.13, MOSI P0.14, CS P0.15, DC P0.16, RESET P0.17,
-BUSY P0.19. SPI starts at 1 MHz. No MISO is assigned.
-
-Display full refresh uses controller OTP settings; the exact panel waveform
-and appearance must be checked on hardware. Partial refresh is not enabled.
-
-The charger is enabled at 4.2V with a user-selected 240mA limit (about 0.20C of 1200mAh)
-and minimum 10% termination current (24mA),
-with USB input limits adapted to source capability. BUCK2 supplies 3.0V. No NTC is fitted.
-No model-based fuel gauging is used; only an uncalibrated voltage estimate.
-PMIC GPIO0 drives the IRQ connection to P0.30 for VBUS and charger events.
-GPIO1 drives the power-loss warning on P0.31. See `POWER_AND_DIAGNOSTICS.md`
-for wake-up handling and power-loss limitations.
-
-The STCC4 sensor driver is sufficient for ordinary CO2/temperature/humidity
-readout. Sensirion's C library remains an option if calibration or advanced
-commands not exposed by this SDK driver are needed later.
+[Sampling](SAMPLING.md) · [Power and diagnostics](POWER_AND_DIAGNOSTICS.md) ·
+[Epaper](EPAPER.md)

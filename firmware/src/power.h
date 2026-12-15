@@ -37,7 +37,7 @@ struct battery_status {
 };
 
 /**
- * @brief Apply confirmed charger enable settings and keep the PMIC-driven blue LED off.
+ * @brief Enable the configured charger and keep the PMIC-driven blue LED off.
  *
  * @return 0 on successful setup, or a negative device, charger, or LED-driver error.
  */

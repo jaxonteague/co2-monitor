@@ -1,0 +1,2 @@
+# Preserve vendor STEP models as binary assets without line-ending conversion.
+pcb/3d-models/*.step binary

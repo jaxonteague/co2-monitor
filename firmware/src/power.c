@@ -264,7 +264,7 @@ uint8_t power_battery_rough_percent(int32_t voltage_mv)
 }
 
 /**
- * @brief Apply confirmed charger enable settings and keep the PMIC-driven blue LED off.
+ * @brief Enable the configured charger and keep the PMIC-driven blue LED off.
  *
  * @return 0 on successful setup, or a negative device, charger, or LED-driver error.
  */
@@ -276,8 +276,8 @@ int power_init(void)
     /* Clear blue even after an MCU-only reset; green/red stay PMIC-controlled. */
     power_setup_error = led_off(leds, 0);
     if (power_setup_error != 0) { return power_setup_error; }
-    /* User-selected cell settings: 4.2V / 240mA, terminating at 10% (24mA).
-     * USB input starts at 100mA until source capability is checked below.
+    /* Devicetree configures 4.2 V / 240 mA charging with 10% (24 mA) termination.
+     * USB input starts at 100 mA; power_read() applies source capability limits.
      */
     const struct sensor_value enabled = {.val1 = 1};
     power_setup_error = sensor_attr_set(charger, SENSOR_CHAN_GAUGE_DESIRED_CHARGING_CURRENT,

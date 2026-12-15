@@ -32,7 +32,7 @@
 &charger {
     status = "okay";
     charging-enable;
-    /* User-selected 4.20 V / 240 mA, with minimum 10% (24 mA) termination. */
+    /* Li-ion charging: 4.20 V / 240 mA, with 10% (24 mA) termination. */
     term-microvolt = <4200000>;
     current-microamp = <240000>;
     term-current-percent = <10>;

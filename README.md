@@ -2,8 +2,7 @@
 
 A battery-powered CO₂ monitor with a custom PCB, a 200 × 200 monochrome epaper
 display, and firmware written in C using Nordic's nRF Connect SDK / Zephyr.
-The display shows CO₂, temperature, relative humidity, approximate battery
-charge, and a GOOD / FAIR / POOR CO₂ label.
+The display shows CO₂, temperature, relative humidity, battery charge, and a GOOD / FAIR / POOR CO₂ label.
 
 | Front | Rear |
 | --- | --- |
@@ -31,8 +30,12 @@ table; model-based fuel gauging is not enabled. BLE and EEPROM support are defer
 
 This is a prototype under hardware evaluation. CO₂ accuracy remains under
 investigation; the display labels are ventilation indicators, not a safety rating.
-The current PCB's SWD connector needs the wiring repair described in the
-[firmware setup guide](firmware/README.md).
+
+## Remaining work
+
+- Resolve the outdoor CO₂ offset and characterize five-minute sampling accuracy.
+- Measure whole-board sleep current and battery life.
+- Add EEPROM storage and BLE support.
 
 ## Repository
 
@@ -43,7 +46,7 @@ The current PCB's SWD connector needs the wiring repair described in the
 | [datasheets/](datasheets/) | Component and battery reference documents |
 | [docs/images/](docs/images/) | Photos of the assembled monitor |
 
-Start with the [firmware setup guide](firmware/README.md). Detailed notes cover
+[Firmware configuration](firmware/README.md) and design notes cover
 [sampling and commissioning](firmware/SAMPLING.md),
 [power and UART diagnostics](firmware/POWER_AND_DIAGNOSTICS.md), and
 [epaper graphics](firmware/EPAPER.md).

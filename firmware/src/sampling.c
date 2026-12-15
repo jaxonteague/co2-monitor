@@ -31,15 +31,13 @@ uint32_t sampling_interval_ms(void)
  * @param requested_ms Requested interval in milliseconds within
  * MONITOR_SAMPLE_MIN_MS..MONITOR_SAMPLE_MAX_MS.
  *
- * @return 0 on success, or -EINVAL outside the allowed range; rejected values leave the interval
- * unchanged.
+ * @return 0 on success, -EBUSY during commissioning, or -EINVAL outside the allowed range.
+ * Rejected values leave the interval unchanged. Called from the application thread.
  */
 int sampling_set_interval_ms(uint32_t requested_ms)
 {
     if (sensor_commission_status().active) { return -EBUSY; }
-    /* Sensirion recommends 5..600 seconds for single-shot ASC operation.
-     * Adaptive idle policy can call this API later, without radio dependencies.
-     */
+    /* Sensirion recommends 5..600 seconds for single-shot ASC operation. */
     if (requested_ms < MONITOR_SAMPLE_MIN_MS || requested_ms > MONITOR_SAMPLE_MAX_MS) {
         return -EINVAL;
     }

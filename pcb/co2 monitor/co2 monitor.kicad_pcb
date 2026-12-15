@@ -5241,7 +5241,7 @@
 			(uuid "53269c5d-8277-4073-a550-2b73f6a0b319")
 		)
 		(embedded_fonts no)
-		(model "C:/Users/jaxon/Downloads/BMD-300-330-360.STEP"
+		(model "${KIPRJMOD}/../3d-models/BMD-300.step"
 			(offset
 				(xyz 7 -4.9 0)
 			)
@@ -16099,7 +16099,7 @@
 			(uuid "b27126b2-2b66-43e7-bc4f-ca3a3e57ee32")
 		)
 		(embedded_fonts no)
-		(model "C:/Users/jaxon/Downloads/192906174-659-usb4115-03-c/usb4115-03-c.stp"
+		(model "${KIPRJMOD}/../3d-models/USB4115-03-C.step"
 			(offset
 				(xyz 2.35 10.4 4)
 			)
@@ -17490,7 +17490,7 @@
 			(uuid "060339ee-a032-4554-a3ed-2480028066db")
 		)
 		(embedded_fonts no)
-		(model "C:/Users/jaxon/Downloads/Download_STP_156120M173000 (rev1).stp"
+		(model "${KIPRJMOD}/../3d-models/156120M173000.step"
 			(offset
 				(xyz 0 0 0.25)
 			)
@@ -28096,7 +28096,7 @@
 			(uuid "c45ef2d3-6310-4b04-ac20-f7acea176b14")
 		)
 		(embedded_fonts no)
-		(model "C:/Users/jaxon/Downloads/STCC4-D-R3--3DModel-STEP-510211.STEP"
+		(model "${KIPRJMOD}/../3d-models/STCC4-D-R3.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -28691,7 +28691,7 @@
 			(uuid "f0d76dbc-9da7-4324-8306-dbbe8cb066bd")
 		)
 		(embedded_fonts no)
-		(model "C:/Users/jaxon/Downloads/Download_STP_156120M173000 (rev1).stp"
+		(model "${KIPRJMOD}/../3d-models/156120M173000.step"
 			(offset
 				(xyz 0 0 0.25)
 			)
@@ -34575,7 +34575,7 @@
 			)
 		)
 		(embedded_fonts no)
-		(model "C:/Users/jaxon/Downloads/SHT41-AD1B-R2--3DModel-STEP-369182.STEP"
+		(model "${KIPRJMOD}/../3d-models/SHT41-AD1B-R2.step"
 			(offset
 				(xyz 0 0 0)
 			)

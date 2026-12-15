@@ -17,7 +17,7 @@ struct monitor_diagnostic_status;
 #define MONITOR_SENSOR_MAX_RETRIES 2U
 
 /**
- * @brief Read the current runtime sampling interval atomically.
+ * @brief Return the readout interval, fixed at five minutes during commissioning.
  *
  * @return Current sampling interval in milliseconds.
  */

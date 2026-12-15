@@ -1,52 +1,42 @@
-# CO2 monitor custom board
+# Custom board
 
-Target: `co2_monitor/nrf52832`. Hardware is the BMD-300 module with
-512 KiB flash, 64 KiB RAM, a module high-frequency crystal and the PCB's
-external 32.768 kHz crystal. P0.21 is hardware reset; P0.09/10 use GPIO mode.
+Target: `co2_monitor/nrf52832`. The board uses a BMD-300 module with
+512 KiB flash, 64 KiB RAM and an external 32.768 kHz crystal for LFCLK.
+P0.21 is hardware reset; NFC functionality is disabled on P0.09/P0.10.
 
-`co2_monitor_nrf52832.dts` describes physical devices and signals.
-`co2_monitor_nrf52832-pinctrl.dtsi` holds UART, I2C and future SPI routing.
-The board defconfig selects the external LF crystal, GPIO, serial and MPU.
-No DK LEDs, buttons, Arduino connectors or bootloader partitions are inherited.
-The application still links at flash offset zero, without a bootloader.
+## Definition files
 
-- UART: TX P0.06, RX P0.07, 115200 baud; CH340K is USB-powered.
-- Shared I2C: SDA P0.11, SCL P0.12, 400 kHz.
-- nPM1300: 7-bit address 0x6B, IRQ GPIO0 to P0.30, power-loss GPIO1 to P0.31.
-- STCC4: 7-bit address 0x64, with the SHT41 connected to its own sensor bus.
-- D7 status RGB: red P0.05, green P0.04, blue P0.03; active high.
-- Link 1/2: P0.27/26, internal pull-ups, grounded links are active low.
-- Future epaper: SCK P0.13, MOSI P0.14, CS P0.15, DC P0.16,
-  reset P0.17, busy P0.19; nPM1300 LSOUT2 is its switched supply.
+- `co2_monitor_nrf52832.dts`: physical devices, supplies and signals.
+- `co2_monitor_nrf52832-pinctrl.dtsi`: UART, I2C and SPI pin states.
+- `co2_monitor_nrf52832_defconfig`: board clock, GPIO, serial and MPU defaults.
+- `board.cmake`: J-Link flash/debug runner.
+- `board.yml` and `co2_monitor_nrf52832.yaml`: board identity and capabilities.
 
-PMIC, charger and STCC4 hardware nodes are described by the board. The single
-normal application enables them in `app.overlay` and selects their drivers in
-`prj.conf`.
-The application `app.overlay` supplies 4.20 V / 240 mA / 10% termination,
-USB startup current and STCC4 single-shot mode. Epaper drivers are deferred until
-the UART `display` command or button conditioning enables the supply and initializes SPI/DBI/panel;
-EEPROM support is deferred. MCU unused-pin setup stays in `board_io.c`.
+The application and sysbuild configuration register the firmware directory as
+`BOARD_ROOT`. No DK LEDs, Arduino connectors or bootloader partitions are inherited.
+The firmware links at flash offset zero.
 
-The user button (S1/P0.22) uses the external PCB pull-up and low-power
-PORT/SENSE wake, with 30 ms debounce. A 10-second hold requests one STCC4
-conditioning cycle; release is required before another request. `board_io.c`
-provides the GPIO handling, declared in `board_io.h`. TP3/P0.20 remains
-unconnected in firmware until its optional output template is enabled. It
-starts LOW and can provide scope/logic-analyser markers independently of SWO.
+## Interfaces
 
-J-Link is the default flash/debug runner, targeting `nRF52832_xxAA` over SWD
-at 1000 kHz. Power and VTref must come from the target board. The board's
-SWDIO/SWO connector wiring must be repaired as documented in the main firmware
-README; a board definition cannot fix physical wiring. Flash/debug hardware
-operation is not yet validated.
+| Interface | Connection |
+| --- | --- |
+| USB UART | TX P0.06, RX P0.07; USB-powered CH340K |
+| Shared I2C | SDA P0.11, SCL P0.12; 400 kHz |
+| nPM1300 | Address 0x6B; IRQ to P0.30, power-loss warning to P0.31 |
+| STCC4 | Address 0x64; SHT41 on the sensor's separate I2C controller |
+| Epaper SPI | SCK P0.13, MOSI P0.14, CS P0.15, DC P0.16 |
+| Epaper controls | RESET P0.17, BUSY P0.19; supply from nPM1300 LSOUT2 |
+| D7 status RGB | Red P0.05, green P0.04, blue P0.03; active high |
+| User button | P0.22, active low, external pull-up |
+| Links 1 / 2 | P0.27 / P0.26; sampled at boot, then disconnected |
+| TP3 | P0.20; dormant debug-output API |
 
-From the firmware directory in an SDK terminal:
+The button uses PORT/SENSE interrupts and 30 ms debounce. A 10-second hold
+requests STCC4 conditioning. TP3 remains disconnected during normal operation.
 
-```powershell
-west build -b co2_monitor/nrf52832 -d build . --pristine
-west flash -d build --runner jlink
-```
+Application policy is in `app.overlay`: 4.2 V / 240 mA / 10% charging,
+STCC4 single-shot mode and deferred epaper initialization. EEPROM firmware
+support is deferred.
 
-The application and its custom sysbuild CMake entry register the firmware
-folder as `BOARD_ROOT`. VS Code automatically discovers workspace folders
-containing `boards/`; the workspace also explicitly lists the board root.
+J-Link targets `nRF52832_xxAA` over SWD at 1000 kHz. Target power and VTref
+come from the board. Flashing has been verified with the SEGGER EDU Mini.

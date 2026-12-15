@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20.0)
 list(APPEND BOARD_ROOT ${CMAKE_CURRENT_LIST_DIR})
-# Preserve the space-free junction path: automatic board discovery resolves
-# Windows junctions to the Desktop path, which the IDE Kconfig parser rejects.
+# Keep board discovery on the application path; resolving Windows junctions
+# can introduce whitespace that the IDE Kconfig parser rejects.
 if(CMAKE_HOST_WIN32)
     set(BOARD_DIRECTORIES "${CMAKE_CURRENT_LIST_DIR}/boards/others/co2_monitor")
 endif()

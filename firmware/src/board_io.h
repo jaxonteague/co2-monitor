@@ -1,6 +1,6 @@
 /**
  * @file board_io.h
- * @brief Declare boot links, low-power board GPIO setup and optional GPIO templates.
+ * @brief Declare boot links, low-power GPIO setup, button, status RGB and debug output.
  */
 
 #ifndef CO2_BOARD_IO_H
@@ -49,7 +49,7 @@ int status_rgb_set(bool red, bool green, bool blue);
 int user_button_init(void);
 
 /**
- * @brief Read the raw button state; debounce must be added before assigning actions.
+ * @brief Read the raw button state independently of the debounced long-hold handler.
  * @return 1 when pressed, 0 when released, or a negative error if disabled/read failed.
  */
 int user_button_read(void);

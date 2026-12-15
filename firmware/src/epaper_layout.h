@@ -1,7 +1,7 @@
 ﻿/**
  * @file epaper_layout.h
  * @brief Define the borderless screen layout, font sizes, CO2 labels and refresh timing.
- * Coordinates use a top-left origin. Layout matches the approved air-quality preview.
+ * Coordinates use a top-left origin and are shared with the display preview script.
  */
 #ifndef CO2_EPAPER_LAYOUT_H
 #define CO2_EPAPER_LAYOUT_H
