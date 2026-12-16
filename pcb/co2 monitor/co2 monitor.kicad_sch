@@ -8,6 +8,7 @@
 		(title "IAQ DISPLAY")
 		(date "2026-10-04")
 		(rev "A")
+		(company "Jaxon Teague")
 	)
 	(lib_symbols
 		(symbol "Connector:Conn_ST_STDC14"
